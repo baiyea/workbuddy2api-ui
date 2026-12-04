@@ -65,6 +65,7 @@ func New(ctx context.Context, cfg Config) http.Handler {
 	h.mux.HandleFunc("GET /internal/v1/models", h.forward("/v1/models"))
 	h.mux.HandleFunc("POST /internal/v1/chat", h.forward("/v1/chat/completions"))
 	h.mux.HandleFunc("POST /internal/v1/messages", h.withOwner(h.messages))
+	h.mux.HandleFunc("POST /internal/v1/accounts/remove", h.withOwner(h.removeAccount))
 	h.mux.HandleFunc("POST /internal/v1/oauth", h.withOwner(h.startLogin))
 	h.mux.HandleFunc("GET /internal/v1/oauth/{id}", h.withOwner(h.pollLogin))
 	h.mux.HandleFunc("POST /internal/v1/oauth/{id}/region", h.withOwner(h.completeRegion))
@@ -110,6 +111,33 @@ func (h *handler) forward(path string) http.HandlerFunc {
 		req.Header.Del("X-Console-Owner")
 		h.cfg.Public.ServeHTTP(w, req)
 	}
+}
+
+func (h *handler) removeAccount(w http.ResponseWriter, r *http.Request) {
+	var target struct {
+		UID   string `json:"uid"`
+		Realm string `json:"realm"`
+	}
+	if !decodeJSON(w, r, &target) {
+		return
+	}
+	if !oauth.ValidUID(target.UID) || (target.Realm != "cn" && target.Realm != "global") {
+		bridgeError(w, 400, "账号 ID 或版本无效")
+		return
+	}
+	if h.cfg.Pool == nil || h.cfg.AuthDir == "" {
+		bridgeError(w, 503, "账号服务尚未就绪")
+		return
+	}
+	if err := h.removeLoginAccount(target.UID, target.Realm); err != nil {
+		code := http.StatusConflict
+		if errors.Is(err, pool.ErrAccountMissing) {
+			code = http.StatusNotFound
+		}
+		bridgeError(w, code, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]string{"removed": target.UID})
 }
 
 func (h *handler) messages(w http.ResponseWriter, r *http.Request) {

@@ -2,8 +2,15 @@ package pool
 
 import (
 	"errors"
+
 	"workbuddy2api/internal/auth"
 )
+
+// Credential identity is independent of the global routing switch.
+func accountRealm(a *auth.Auth) string {
+	snapshot := a.Snapshot()
+	return auth.ResolveRealm(snapshot.RealmStored(), snapshot.Domain)
+}
 
 // Install persists first and preserves the live Auth pointer on reauthorization.
 // Existing refresh/save callers therefore see the newly installed credentials.
@@ -11,9 +18,7 @@ func (p *Pool) Install(a *auth.Auth) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if e, ok := p.byUID[a.UID]; ok {
-		current, next := e.a.Snapshot(), a.Snapshot()
-		// Account identity must not follow the temporary global-routing escape hatch.
-		if auth.ResolveRealm(current.RealmStored(), current.Domain) != auth.ResolveRealm(next.RealmStored(), next.Domain) {
+		if accountRealm(e.a) != accountRealm(a) {
 			return errors.New("同一账号 ID 已属于另一个版本")
 		}
 		if err := e.a.ReplaceAndSave(a); err != nil {

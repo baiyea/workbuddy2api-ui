@@ -14,8 +14,14 @@
 </main>
 <div id="console-view" class="shell" hidden>
  <aside class="sidebar"><div class="brand"><span class="brand-icon">W</span> WorkBuddy</div><p class="sidebar-label">WORKSPACE CONSOLE</p>
-  <nav aria-label="主要导航"><button data-view="overview" class="nav active">◫ <span>运行概览</span></button><button data-view="accounts" class="nav">◎ <span>账号管理</span></button><button data-view="tasks" class="nav">◷ <span>自动任务</span></button><button data-view="chat" class="nav">↗ <span>对话测试</span></button><button data-view="access" class="nav">⌘ <span>API 接入</span></button></nav>
-  <div class="sidebar-bottom"><span class="status-dot"></span> 自托管网关<button id="logout" class="quiet">退出登录</button></div>
+  <nav aria-label="主要导航">
+   <button data-view="overview" class="nav active"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/></svg><span>运行概览</span></button>
+   <button data-view="accounts" class="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6 18.5a6.5 6.5 0 0 1 12 0"/></svg><span>账号管理</span></button>
+   <button data-view="tasks" class="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></svg><span>自动任务</span></button>
+   <button data-view="chat" class="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg><span>对话测试</span></button>
+   <button data-view="access" class="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9H6a3 3 0 1 1 3-3v12a3 3 0 1 1-3-3h12a3 3 0 1 1-3 3V6a3 3 0 1 1 3 3H9Z"/></svg><span>API 接入</span></button>
+   <button id="logout" class="nav" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m6-13 5 5-5 5M9 12h12"/></svg><span>退出登录</span></button>
+  </nav>
  </aside>
  <main class="workspace"><header class="topbar"><span class="breadcrumb">控制台 <span>/</span> <span id="breadcrumb-name">运行概览</span></span><span class="badge" id="service-state">正在连接</span></header>
   <div id="notice" class="notice" role="status" hidden></div>
@@ -29,7 +35,7 @@
     <div id="flow" class="flow" hidden><span id="flow-label" class="badge"></span><p id="flow-message" role="status"></p><a id="auth-link" target="_blank" rel="noopener noreferrer">重新打开授权页面 ↗</a><form id="region-form" class="inline-form" hidden><label for="region">注册地区</label><select id="region"></select><button class="primary" type="submit">确认地区并继续</button></form><button id="flow-retry" class="secondary" hidden>重新检查</button></div>
    </article>
    <div class="section-title"><h2>已连接账号</h2><span class="muted small">每 15 秒刷新本地状态</span></div>
-   <div class="panel table-wrap"><table><thead><tr><th>账号 / 版本</th><th>状态</th><th>积分快照</th><th>成功 / 错误</th><th>在途</th><th>限制与说明</th></tr></thead><tbody id="accounts-body"></tbody></table><p id="accounts-empty" class="empty">还没有账号。点击上方「浏览器授权」开始。</p></div><p class="muted small">积分为最近观测值；未查询时显示「待确认」。同账号重新授权会更新凭据，保留现有限流记录。</p>
+   <div class="panel table-wrap"><table><thead><tr><th>账号 / 版本</th><th>状态</th><th>积分快照</th><th>成功 / 错误</th><th>在途</th><th>限制与说明</th><th class="account-action" scope="col">操作</th></tr></thead><tbody id="accounts-body"></tbody></table><p id="accounts-empty" class="empty">还没有账号。点击上方「浏览器授权」开始。</p></div><p class="muted small">积分为最近观测值；未查询时显示「待确认」。同账号重新授权会更新凭据，保留现有限流记录。</p>
   </section>
   <section class="page" data-page="tasks" hidden><div class="page-heading"><div><p class="eyebrow">AUTOMATION</p><h1>自动任务</h1><p class="muted">配置与下次执行时间来自核心调度器；立即执行覆盖全部符合条件账号。</p></div><button id="task-refresh" class="secondary">↻ 刷新任务</button></div>
    <p id="task-live" class="muted small" role="status" aria-live="polite">尚未读取任务状态</p><div id="task-list" class="task-grid"></div>
@@ -40,13 +46,13 @@
   <section class="page" data-page="chat" hidden><div class="page-heading"><div><p class="eyebrow">PLAYGROUND</p><h1>让模型回答一个问题</h1><p class="muted">真实请求经过同一账号池。对话只保留在当前页面，刷新即清空。</p></div><button id="clear-chat" class="secondary">清空对话</button></div>
    <div class="panel chat-panel"><div class="protocol-row"><div class="protocol-switch" role="group" aria-label="对话协议"><button id="chat-openai" data-protocol="openai" aria-pressed="true">OpenAI</button><button id="chat-anthropic" data-protocol="anthropic" aria-pressed="false">Anthropic · Beta 测试</button></div><span class="muted small">切换协议会清空当前对话</span></div>
    <div class="chat-settings"><label for="model">模型</label><select id="model"></select><label id="effort-label" for="effort">推理档位</label><select id="effort"><option value="">默认</option></select><label id="max-tokens-label" for="max-tokens" hidden>最大输出 tokens</label><input id="max-tokens" type="number" value="1024" min="1" step="1" hidden></div><p id="model-hint" class="muted small"></p><div id="messages" class="messages" aria-live="polite"><div class="chat-empty">你好，想先问些什么？<small>选择模型后，在下方输入你的问题。</small></div></div>
-   <form id="chat-form"><label class="sr-only" for="prompt">你的问题</label><textarea id="prompt" rows="3" placeholder="输入一个问题…" required></textarea><div class="composer-footer"><span id="usage" class="muted small" role="status" aria-live="polite">用量将在上游返回后显示</span><button id="stop-chat" class="secondary" type="button" hidden>停止生成</button><button id="send-chat" class="primary" type="submit">发送 ↑</button></div></form></div>
+   <form id="chat-form"><label class="sr-only" for="prompt">你的问题</label><textarea id="prompt" rows="3" placeholder="输入一个问题… Enter 发送，Shift + Enter 换行" required></textarea><div class="composer-footer"><span id="usage" class="muted small" role="status" aria-live="polite">用量将在上游返回后显示</span><button id="stop-chat" class="secondary" type="button" hidden>停止生成</button><button id="send-chat" class="primary" type="submit">发送 ↑</button></div></form></div>
   </section>
   <section class="page" data-page="access" hidden><div class="page-heading"><div><p class="eyebrow">INTEGRATION</p><h1>接入你喜欢的客户端</h1><p class="muted">选择客户端使用的协议，复制配置后即可开始。</p></div></div><article class="panel access-panel">
    <div class="protocol-row"><div class="protocol-switch" role="group" aria-label="接入协议"><button id="access-openai" data-protocol="openai" aria-pressed="true">OpenAI</button><button id="access-anthropic" data-protocol="anthropic" aria-pressed="false">Anthropic · Beta 测试</button></div><span id="protocol-support" class="badge">OpenAI · Chat Completions</span></div>
    <div class="access-grid"><div class="access-wide"><label for="base-url">Base URL</label><input id="base-url" readonly></div><div><label for="access-model">模型</label><select id="access-model"></select></div><div><label for="api-endpoint">请求端点</label><input id="api-endpoint" readonly></div><div class="access-wide"><label for="api-key">API Key</label><div class="inline-form"><input id="api-key" readonly type="password" placeholder="点击右侧按钮获取"><button id="reveal-key" class="secondary">显示密钥</button><button id="copy-key" class="secondary">复制</button></div><p id="api-auth" class="muted small"></p><p class="muted small">API Key 用于模型调用，与控制台管理密钥不同。请勿公开分享。</p></div></div>
    <div class="example-heading"><h3>调用示例</h3><div><button id="copy-example" class="secondary" disabled>复制示例</button><button id="go-chat" class="primary" disabled>前往测试 ↗</button></div></div><pre id="api-example"></pre><p id="protocol-note" class="compat-note"></p><p class="muted small">公网访问请通过 HTTPS 反向代理，并设置 WB2A_PUBLIC_ORIGIN 为实际访问地址。</p></article></section>
-  <footer class="footer">WorkBuddy2API <span>本地控制台 · 7863 · Frontend design and development by <a href="https://github.com/QuantumNous/new-api" target="_blank" rel="noopener noreferrer">New API contributors</a>.</span></footer>
+  <footer class="footer"><span>WorkBuddy2API · Frontend design and development by <a href="https://github.com/QuantumNous/new-api" target="_blank" rel="noopener noreferrer">New API contributors</a>.</span><span>7863</span></footer>
  </main>
 </div>
 </body></html>

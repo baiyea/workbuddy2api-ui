@@ -71,12 +71,42 @@ function renderAccounts(data) {
   const tr=document.createElement('tr');const state=a.disabled?'已禁用':a.cooling?'冷却中':'可用';
   const status=cell('');const badge=document.createElement('span');badge.className='badge'+(state==='可用'?'':' warn');badge.textContent=state;status.append(badge);
   const limits=(a.rate_limited_models||[]).map(m => `${m.model} 至 ${new Date(m.until).toLocaleString()}`).join('；');
-  tr.append(cell(a.nickname||a.uid,`${a.realm === 'global'?'国际版':'国内版'} · ${a.uid}`),status,cell(a.credits_known ? String(a.credits) : a.credits>0 ? `${a.credits}（历史）` : '待确认'),cell(`${a.success_count||0} / ${a.err_total||0}`),cell(String(a.in_flight)),cell(limits||a.disabled_reason||a.reason||'—', a.cool_remaining_sec ? `约 ${Math.ceil(a.cool_remaining_sec/60)} 分钟后恢复` : ''));
+  const version = a.credential_realm === 'global' ? '国际版' : '国内版';
+  const identity = cell(a.nickname || a.uid, `${version} · ${a.uid}`);
+  const remove = document.createElement('button');
+  remove.type = 'button'; remove.className = 'remove-account'; remove.textContent = '移除';
+  remove.setAttribute('aria-label', `移除 ${version}账号 ${a.uid}`);
+  remove.addEventListener('click', () => removeAccount(a, version, remove));
+  const action = document.createElement('td');
+  action.className = 'account-action';
+  action.append(remove);
+  tr.append(identity,status,cell(a.credits_known ? String(a.credits) : a.credits>0 ? `${a.credits}（历史）` : '待确认'),cell(`${a.success_count||0} / ${a.err_total||0}`),cell(String(a.in_flight)),cell(limits||a.disabled_reason||a.reason||'—', a.cool_remaining_sec ? `约 ${Math.ceil(a.cool_remaining_sec/60)} 分钟后恢复` : ''),action);
   $('accounts-body').append(tr);
  }
  updateModelHint();
 }
-async function refreshStatus() { try { renderAccounts(await jsonAPI('status')); } catch(e) { notice(e.message); } }
+let statusRead = 0;
+async function refreshStatus() {
+ const read = ++statusRead;
+ try {
+  const status = await jsonAPI('status');
+  if (read === statusRead) renderAccounts(status);
+ } catch(e) { if (read === statusRead) notice(e.message); }
+}
+async function removeAccount(a, version, button) {
+ if (!confirm(`从当前网关移除 ${version}账号 ${a.uid}（${a.nickname || '无昵称'}）？\n将删除本地登录凭据，保留任务历史。已开始的请求或任务可能继续。不会注销上游账号，也不会撤销上游授权。`)) return;
+ button.disabled = true;
+ const generation = sessionGeneration;
+ try {
+  const result = await jsonAPI('accounts/remove', {uid:a.uid, realm:a.credential_realm});
+  if (result.removed !== a.uid) throw new Error('未收到移除确认，请刷新列表核对');
+  notice(`已从当前网关移除账号 ${a.uid}。`);
+  await refreshStatus();
+ } catch(e) {
+  if (generation === sessionGeneration) notice(`未确认移除账号 ${a.uid}。${e.message}`);
+ } finally { button.disabled = false; }
+ if (generation === sessionGeneration) $('notice').scrollIntoView({block:'nearest'});
+}
 async function refreshModels() {
  try {
   const models=(await jsonAPI('models')).data||[];if(activeRequest)return;
@@ -264,6 +294,15 @@ function chatControls(){
 }
 $('clear-chat').addEventListener('click',()=>{if(activeRequest)return;clearChat();});
 $('stop-chat').addEventListener('click',()=>activeRequest?.abort());
+$('prompt').addEventListener('keydown', event => {
+ if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+ // Safari 确认候选词时可能先结束组合输入，再发出 keyCode 229。
+ if (event.isComposing || event.keyCode === 229) return;
+ event.preventDefault();
+ if (!event.repeat && !$('send-chat').disabled && event.target.value.trim()) {
+  $('chat-form').requestSubmit($('send-chat'));
+ }
+});
 $('chat-form').addEventListener('submit',async event=>{
  event.preventDefault();if(activeRequest)return;const text=$('prompt').value.trim();if(!text)return;
  const requestProtocol=protocol,generation=sessionGeneration;

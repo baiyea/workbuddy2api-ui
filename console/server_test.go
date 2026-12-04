@@ -185,3 +185,30 @@ func TestConfigRejectsUnsafeTargetsAndOrigins(t *testing.T) {
 		t.Error("target changed through caller's pointer")
 	}
 }
+
+func TestRemoveAccountAdminOnly(t *testing.T) {
+	const path = "/admin/accounts/remove"
+	const body = `{"uid":"one","realm":"cn"}`
+	h, _ := testConsole(t, func(w http.ResponseWriter, r *http.Request) {
+		if mockInfo(w, r) {
+			return
+		}
+		if r.Method != "POST" || r.URL.Path != "/internal/v1/accounts/remove" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("b", 32) || r.Header.Get("X-Console-Owner") == "" {
+			t.Error("invalid removal proxy")
+		}
+		w.WriteHeader(409)
+	})
+	cookie, csrf := login(t, h)
+	if adminRequest(h, "POST", path, body, nil, "").Code != 401 || adminRequest(h, "POST", path, body, cookie, "").Code != 403 {
+		t.Fatal("missing session/CSRF protection")
+	}
+	r := httptest.NewRequest("POST", "http://console.test"+path, strings.NewReader(body))
+	r.AddCookie(cookie)
+	r.Header.Set("Origin", "http://other.test")
+	r.Header.Set("X-CSRF-Token", csrf)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 403 || adminRequest(h, "POST", path, body, cookie, csrf).Code != 409 {
+		t.Fatal("origin check or failure forwarding")
+	}
+}

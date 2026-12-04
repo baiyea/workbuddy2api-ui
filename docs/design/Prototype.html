@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WorkBuddy · 控制台原型（模拟）</title>
+<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; form-action 'none'">
+<style>
+:root{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;color:#203331;background:#f5f7f6;font-synthesis:none;--accent:#167362;--muted:#758581;--line:#e1e8e5}*{box-sizing:border-box}body{margin:0}button,input,select,textarea{font:inherit}button,a,summary{cursor:pointer}button{border:0;border-radius:8px;padding:11px 18px;font-weight:600;transition:background .15s}button:disabled{opacity:.5;cursor:wait}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #75beaf;outline-offset:3px}input,select,textarea{padding:12px;border:1px solid var(--line);border-radius:8px;background:#fff;color:inherit;min-width:0}input{width:100%}label{font-size:13px;font-weight:600}h1{font-size:30px;line-height:1.4;letter-spacing:-1px;margin:6px 0 10px}h2{font-size:20px;margin:0 0 12px}h3{font-size:15px}p{line-height:1.8}a{color:var(--accent)}[hidden]{display:none!important}.primary{background:var(--accent);color:white}.primary:hover{background:#105c4e}.secondary{background:#fff;border:1px solid #d7e1dc;color:#354c44}.secondary:hover{background:#edf5f1}.quiet{background:none;color:inherit}.muted,.subtle{color:var(--muted)}.small{font-size:12px}.eyebrow{font-size:10px;font-weight:750;letter-spacing:2px;color:var(--accent);margin:0 0 8px}.brand{display:flex;align-items:center;gap:10px;font-size:19px;font-weight:750;letter-spacing:-.5px}.brand-icon{background:#d8efe6;color:#155f4e;border-radius:10px;width:35px;height:35px;display:grid;place-items:center}.login-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;padding:30px;background:radial-gradient(ellipse at 20% 20%,#e3eee5,transparent 55%),#f5f7f6}.login-card{width:min(100%,450px);padding:40px;background:white;border:1px solid var(--line);border-radius:18px;box-shadow:0 18px 65px #284c3910}.login-card .brand{margin-bottom:42px}.login-card h1{font-size:32px}.login-card>p.muted{font-size:14px;margin-bottom:30px}.login-card form{display:grid;gap:12px}.full{width:100%;display:flex;justify-content:space-between}.login-card details{font-size:12px;color:#758581;margin-top:20px}.login-card details p{margin:10px 0}.login-card code{display:block;background:#f2f6f3;padding:10px;border-radius:6px;color:#314b42}.login-footer{font-size:11px;color:#81908b;letter-spacing:1px;margin-top:24px}.error{color:#b34535;font-size:13px;white-space:pre-wrap}.shell{display:flex;min-height:100vh}.sidebar{position:fixed;overflow-y:auto;width:226px;inset:0 auto 0 0;background:#142e29;color:#dbe7e1;padding:30px 20px;display:flex;flex-direction:column}.sidebar .brand{font-size:18px}.sidebar-label{font-size:9px;letter-spacing:2px;color:#718f82;margin:40px 12px 17px}.sidebar nav{display:flex;flex:1;flex-direction:column;gap:7px}#logout{margin-top:auto}.nav{display:flex;gap:14px;align-items:center;text-align:left;background:none;color:#93aba0;font-weight:500;padding:14px}.nav.active{background:#284b3d;color:#e8f5ed}.nav:hover{background:#223f34}.nav svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.nav span{white-space:nowrap}
+.workspace{margin-left:226px;width:calc(100% - 226px)}.topbar{height:76px;padding:0 42px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;background:#ffffff80}.breadcrumb{font-size:12px;color:#84918b}.breadcrumb span{margin-left:14px}.breadcrumb span:last-child{color:#344a40}.badge{display:inline-flex;border-radius:20px;padding:5px 10px;background:#e8f3ec;color:#42705a;font-size:11px;white-space:nowrap}.badge.warn{background:#fff1dc;color:#91671b}.page{max-width:1400px;margin:auto;padding:38px 42px}.page-heading{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:30px}.page-heading p.muted{font-size:13px;margin:0}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:28px}.metrics article{background:white;border:1px solid var(--line);border-radius:12px;padding:23px}.metrics span{font-size:12px;color:#708177}.metrics strong{display:block;font-size:35px;font-weight:550;margin:15px 0}.metrics small{font-size:10px;color:#9aa69e}.welcome{border:1px solid #d9e7df;background:#eaf1eb;border-radius:14px;padding:34px;display:flex;gap:27px;align-items:center;margin-bottom:24px}.welcome-mark{font-size:52px;line-height:1;background:#d8e7d9;color:#47765e;padding:27px;border-radius:50%}.welcome p:not(.eyebrow){font-size:13px;color:#698171}.welcome button{font-size:12px;margin-right:8px}.info-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}.panel{background:white;border:1px solid var(--line);border-radius:12px;padding:24px}.info-grid h3{margin:0 0 10px}.info-grid p{font-size:12px;color:#839088;margin:0}.footer{padding:14px 42px 26px;font-size:11px;color:#596960;gap:12px;display:flex;justify-content:space-between}.inline-form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.inline-form input{flex:1;min-width:180px}.inline-form select{min-width:190px}.flow{border-top:1px solid var(--line);margin-top:20px;padding-top:20px;font-size:13px}.flow .inline-form{margin-top:18px}.flow a{margin-right:20px}.section-title{display:flex;align-items:center;justify-content:space-between;margin-top:32px;margin-bottom:14px}.section-title h2{font-size:16px;margin:0}.table-wrap{padding:0;overflow:auto}table{border-collapse:collapse;width:100%;font-size:12px;min-width:720px}th{color:#85948b;font-weight:500;text-align:left;background:#fcfdfc;padding:16px;border-bottom:1px solid var(--line)}td{padding:18px 16px;border-bottom:1px solid #edf1ee;vertical-align:top;line-height:1.7}td small{display:block;color:#94a098}.empty{padding:35px;text-align:center;color:#91a097;font-size:13px}.chat-panel{padding:22px}.chat-settings{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.chat-settings #model{flex:1;min-width:210px}.messages{height:360px;overflow:auto;padding:20px 0;display:flex;flex-direction:column;gap:20px;border-top:1px solid var(--line)}.chat-empty{margin:auto;text-align:center;font-size:18px;color:#6c8576}.chat-empty small{display:block;font-size:12px;color:#9aaba0;margin-top:15px}.message{max-width:95%;background:#f5f8f5;border-radius:10px;padding:15px 18px;font-size:14px;line-height:1.85;overflow-wrap:anywhere;white-space:pre-wrap}.message.user{align-self:flex-end;background:#e7f1e8}.message.assistant{align-self:flex-start}.message .role{font-size:10px;display:block;color:#829588;font-weight:650;margin-bottom:5px}.message details{color:#7c8c80;font-size:12px;margin-bottom:8px}.message pre{font:inherit;white-space:pre-wrap;margin:0}textarea{width:100%;resize:vertical;min-height:95px;max-height:260px;display:block;background:#fcfdfc}.composer-footer{display:flex;align-items:center;gap:12px;margin-top:12px}.composer-footer>span{margin-right:auto}.access-panel{max-width:850px}.access-panel>label{display:block;margin:18px 0 10px}.access-panel>label:first-child{margin-top:0}.access-panel pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f5f1;padding:22px;border-radius:8px;font-size:12px;line-height:1.8}.notice{margin:20px 42px 0;padding:12px 18px;border:1px solid #ead8b8;background:#fff8e9;border-radius:8px;font-size:13px;color:#866831}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}.task-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.task-card{display:flex;flex-direction:column}.task-card-heading,.task-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}.task-card-heading h3{margin:0}.task-actions{justify-content:flex-start;margin-top:auto;padding-top:8px}.task-more{margin-top:14px}.task-detail{margin-top:20px}.task-detail .section-title{margin-top:0}.task-accounts,.task-log{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f6f4;border-radius:8px;padding:16px;font:12px/1.8 ui-monospace,SFMono-Regular,Menlo,monospace}.task-log{max-height:260px;overflow:auto}@media(max-width:1050px){.sidebar{width:190px;padding:24px 14px}.workspace{margin-left:190px;width:calc(100% - 190px)}.page,.topbar{padding-left:25px;padding-right:25px}.metrics{grid-template-columns:repeat(2,1fr)}.welcome-mark{display:none}.task-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:700px){.shell{display:block}.sidebar{position:static;width:auto;padding:16px}.sidebar-label{display:none}.sidebar nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.sidebar nav{margin-top:15px}.nav span{width:4.5em}.nav{font-size:12px;padding:10px 8px;gap:7px;justify-content:center}.sidebar .brand{font-size:17px}.workspace{margin:0;width:100%}.topbar{height:58px;padding:0 18px}.page{padding:26px 18px}.page-heading{align-items:flex-start}h1{font-size:24px}.page-heading>.secondary{padding:9px;font-size:11px}.metrics{gap:10px}.metrics article{padding:18px}.metrics strong{font-size:28px}.welcome{padding:24px}.info-grid,.task-grid{grid-template-columns:1fr}.inline-form select{min-width:150px}.login-card{padding:27px}.notice{margin:15px 18px 0}.footer{padding:20px 18px}.chat-settings{gap:8px}.messages{height:330px}.composer-footer>span{font-size:10px}.chat-settings label{font-size:11px}.task-actions button{flex:1}}
+.protocol-row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:24px}.protocol-switch{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:10px;background:#f3f6f4}.protocol-switch button{background:transparent;color:var(--muted);font-size:13px;padding:10px 22px}.protocol-switch button[aria-pressed="true"]{background:white;color:var(--accent);box-shadow:0 1px 4px #20333115}.access-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}.access-grid label{display:block;margin-bottom:10px}.access-grid select{width:100%}.access-wide{grid-column:1/-1}.example-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:18px}.example-heading>div{display:flex;gap:8px}.example-heading button{font-size:12px;padding:10px 14px}.compat-note{font-size:12px;color:#5c766b;background:#f3f7f4;border-left:3px solid #b5d3c4;padding:12px 16px}.chat-settings #max-tokens{width:120px}.access-panel,.chat-panel{min-width:0}@media(max-width:440px){.access-grid{grid-template-columns:minmax(0,1fr)}.protocol-switch{width:100%}.protocol-switch button{flex:1}.protocol-row{gap:12px}.access-panel .inline-form input{flex-basis:100%}.access-panel .inline-form button{flex:1}.chat-settings #model{min-width:0;flex-basis:75%}.composer-footer{flex-wrap:wrap}.composer-footer>span{flex-basis:100%}.composer-footer button{flex:1}.example-heading>div{width:100%}.example-heading button{flex:1}.access-panel pre{padding:14px}}
+
+@media(max-width:360px){.sidebar nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.account-action{width:1%;text-align:center;vertical-align:middle;white-space:nowrap}
+.remove-account{padding:4px 12px;background:#fff3f1;color:#a2352b}
+.remove-account:hover{background:#ffe3df}
+</style></head>
+<body>
+<main id="login-view" class="login-wrap">
+ <section class="login-card">
+  <div class="brand"><span class="brand-icon">W</span> WorkBuddy <span class="subtle">/ API</span></div>
+  <p class="eyebrow">YOUR MODELS. ONE PLACE.</p><h1>连接账号，<br>开始你的下一次对话。</h1>
+  <p class="muted">一个轻量的模型网关。管理账号、观察运行状态，并直接测试模型回答。</p>
+  <form id="login-form"><label for="admin-key">管理密钥</label><input id="admin-key" type="password" autocomplete="current-password" required placeholder="输入此服务器的管理密钥"><button class="primary full" type="submit">进入控制台 <span>↗</span></button></form>
+  <p id="login-error" class="error" role="alert"></p>
+  <details><summary>第一次使用？</summary><template data-desktop><p>从桌面托盘打开控制台，管理密钥会自动填入。点击「进入控制台」完成登录；需要重新填入时，请再次从托盘打开。</p></template><template><p>在服务器上查看容器日志，找到「管理密钥」后输入。自动生成和手动设置的管理密钥都会显示在日志中，请勿公开分享日志。</p><code>docker compose logs console</code></template><p>这是控制台密钥，不是上游账号密码。</p></details>
+ </section><p class="login-footer"><template data-desktop>桌面运行 · 凭据保存在本机</template><template>自托管 · 凭据保存在你的服务器</template></p>
+</main>
+<div id="console-view" class="shell" hidden>
+ <aside class="sidebar"><div class="brand"><span class="brand-icon">W</span> WorkBuddy</div><p class="sidebar-label">WORKSPACE CONSOLE</p>
+  <nav aria-label="主要导航">
+   <button data-view="overview" class="nav active"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/></svg><span>运行概览</span></button>
+   <button data-view="accounts" class="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6 18.5a6.5 6.5 0 0 1 12 0"/></svg><span>账号管理</span></button>
+   <button data-view="tasks" class="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></svg><span>自动任务</span></button>
+   <button data-view="chat" class="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg><span>对话测试</span></button>
+   <button data-view="access" class="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9H6a3 3 0 1 1 3-3v12a3 3 0 1 1-3-3h12a3 3 0 1 1-3 3V6a3 3 0 1 1 3 3H9Z"/></svg><span>API 接入</span></button>
+   <button id="logout" class="nav" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m6-13 5 5-5 5M9 12h12"/></svg><span>退出登录</span></button>
+  </nav>
+ </aside>
+ <main class="workspace"><header class="topbar"><span class="breadcrumb">控制台 <span>/</span> <span id="breadcrumb-name">运行概览</span></span><span class="badge" id="service-state">正在连接</span></header>
+  <div id="notice" class="notice" role="status" hidden></div>
+  <section class="page" data-page="overview"><div class="page-heading"><div><p class="eyebrow">OVERVIEW</p><h1>一切，从连接开始。</h1><p class="muted">账号和模型的运行状况，尽在这里。</p></div><button id="refresh" class="secondary">↻ 刷新状态</button></div>
+   <div class="metrics"><article><span>账号总数</span><strong id="count-total">—</strong><small>已连接到当前网关</small></article><article><span>可用账号</span><strong id="count-healthy">—</strong><small>按账号池最近状态</small></article><article><span>冷却 / 禁用</span><strong id="count-limited">—</strong><small>暂时不可用的账号</small></article><article><span>进行中的请求</span><strong id="count-flight">—</strong><small>当前并发占用</small></article></div>
+   <article class="welcome"><div class="welcome-mark">↗</div><div><p class="eyebrow">READY WHEN YOU ARE</p><h2 id="welcome-title">添加第一个账号</h2><p id="welcome-text">在浏览器中完成授权，网关会自动保存并加载账号。</p><button data-view="accounts" class="primary">管理账号 →</button><button data-view="chat" class="secondary">测试一个回答</button></div></article>
+   <div class="info-grid"><article class="panel"><template data-desktop><h3>你的数据，保存在本机</h3><p>账号凭据与网关状态保存在本机应用数据目录。关闭浏览器不会停止服务；使用托盘退出应用。</p></template><template><h3>你的数据，在你的服务器</h3><p>账号凭据与网关状态保存在持久化数据卷中。普通容器重启与重建不会清除它们。</p></template></article><article class="panel"><h3>状态不是一次真实调用</h3><p>账号可用性、积分和模型列表来自最近观测。打开对话测试，确认模型当前是否能响应。</p></article></div>
+  </section>
+  <section class="page" data-page="accounts" hidden><div class="page-heading"><div><p class="eyebrow">ACCOUNTS</p><h1>连接你的模型账号</h1><p class="muted">授权成功后立即加载，无需重启网关。</p></div></div>
+   <article class="panel"><form id="add-account" class="inline-form"><label for="realm">账号版本</label><select id="realm"><option value="cn">国内版 CodeBuddy</option><option value="global">国际版 WorkBuddy</option></select><button class="primary" type="submit">＋ 浏览器授权</button></form><p class="muted small">登录、扫码或验证码由你在上游页面完成。当前页面会自动等待结果。</p>
+    <div id="flow" class="flow" hidden><span id="flow-label" class="badge"></span><p id="flow-message" role="status"></p><a id="auth-link" target="_blank" rel="noopener noreferrer">重新打开授权页面 ↗</a><form id="region-form" class="inline-form" hidden><label for="region">注册地区</label><select id="region"></select><button class="primary" type="submit">确认地区并继续</button></form><button id="flow-retry" class="secondary" hidden>重新检查</button></div>
+   </article>
+   <div class="section-title"><h2>已连接账号</h2><span class="muted small">每 15 秒刷新本地状态</span></div>
+   <div class="panel table-wrap"><table><thead><tr><th>账号 / 版本</th><th>状态</th><th>积分快照</th><th>成功 / 错误</th><th>在途</th><th>限制与说明</th><th class="account-action" scope="col">操作</th></tr></thead><tbody id="accounts-body"></tbody></table><p id="accounts-empty" class="empty">还没有账号。点击上方「浏览器授权」开始。</p></div><p class="muted small">积分为最近观测值；未查询时显示「待确认」。同账号重新授权会更新凭据，保留现有限流记录。</p>
+  </section>
+  <section class="page" data-page="tasks" hidden><div class="page-heading"><div><p class="eyebrow">AUTOMATION</p><h1>自动任务</h1><p class="muted">配置与下次执行时间来自核心调度器；立即执行覆盖全部符合条件账号。</p></div><button id="task-refresh" class="secondary">↻ 刷新任务</button></div>
+   <p id="task-live" class="muted small" role="status" aria-live="polite">尚未读取任务状态</p><div id="task-list" class="task-grid"></div>
+   <div class="section-title"><h2>最近执行记录</h2><span class="muted small">结果来自模拟或实际 core 的结构化观察</span></div>
+   <div class="panel table-wrap"><table><thead><tr><th>任务</th><th>状态</th><th>开始时间</th><th>来源</th><th>操作</th></tr></thead><tbody id="task-history-body"></tbody></table><p id="task-history-empty" class="empty">还没有任务记录。</p></div><button id="task-more" class="secondary task-more" hidden>加载更早记录</button>
+   <article id="task-detail" class="panel task-detail" hidden><div class="section-title"><h2 id="task-detail-title">执行详情</h2><button id="task-detail-close" class="quiet">关闭</button></div><p id="task-detail-meta" class="muted small"></p><pre id="task-accounts" class="task-accounts"></pre><h3>脱敏日志摘要</h3><pre id="task-log" class="task-log"></pre><p id="task-log-truncated" class="muted small" hidden>日志已按服务端上限截断。</p></article>
+  </section>
+  <section class="page" data-page="chat" hidden><div class="page-heading"><div><p class="eyebrow">PLAYGROUND</p><h1>让模型回答一个问题</h1><p class="muted">真实请求经过同一账号池。对话只保留在当前页面，刷新即清空。</p></div><button id="clear-chat" class="secondary">清空对话</button></div>
+   <div class="panel chat-panel"><div class="protocol-row"><div class="protocol-switch" role="group" aria-label="对话协议"><button id="chat-openai" data-protocol="openai" aria-pressed="true">OpenAI</button><button id="chat-anthropic" data-protocol="anthropic" aria-pressed="false">Anthropic · Beta 测试</button></div><span class="muted small">切换协议会清空当前对话</span></div>
+   <div class="chat-settings"><label for="model">模型</label><select id="model"></select><label id="effort-label" for="effort">推理档位</label><select id="effort"><option value="">默认</option></select><label id="max-tokens-label" for="max-tokens" hidden>最大输出 tokens</label><input id="max-tokens" type="number" value="1024" min="1" step="1" hidden></div><p id="model-hint" class="muted small"></p><div id="messages" class="messages" aria-live="polite"><div class="chat-empty">你好，想先问些什么？<small>选择模型后，在下方输入你的问题。</small></div></div>
+   <form id="chat-form"><label class="sr-only" for="prompt">你的问题</label><textarea id="prompt" rows="3" placeholder="输入一个问题… Enter 发送，Shift + Enter 换行" required></textarea><div class="composer-footer"><span id="usage" class="muted small" role="status" aria-live="polite">用量将在上游返回后显示</span><button id="stop-chat" class="secondary" type="button" hidden>停止生成</button><button id="send-chat" class="primary" type="submit">发送 ↑</button></div></form></div>
+  </section>
+  <section class="page" data-page="access" hidden><div class="page-heading"><div><p class="eyebrow">INTEGRATION</p><h1>接入你喜欢的客户端</h1><p class="muted">选择客户端使用的协议，复制配置后即可开始。</p></div></div><article class="panel access-panel">
+   <div class="protocol-row"><div class="protocol-switch" role="group" aria-label="接入协议"><button id="access-openai" data-protocol="openai" aria-pressed="true">OpenAI</button><button id="access-anthropic" data-protocol="anthropic" aria-pressed="false">Anthropic · Beta 测试</button></div><span id="protocol-support" class="badge">OpenAI · Chat Completions</span></div>
+   <div class="access-grid"><div class="access-wide"><label for="base-url">Base URL</label><input id="base-url" readonly></div><div><label for="access-model">模型</label><select id="access-model"></select></div><div><label for="api-endpoint">请求端点</label><input id="api-endpoint" readonly></div><div class="access-wide"><label for="api-key">API Key</label><div class="inline-form"><input id="api-key" readonly type="password" placeholder="点击右侧按钮获取"><button id="reveal-key" class="secondary">显示密钥</button><button id="copy-key" class="secondary">复制</button></div><p id="api-auth" class="muted small"></p><p class="muted small">API Key 用于模型调用，与控制台管理密钥不同。请勿公开分享。</p></div></div>
+   <div class="example-heading"><h3>调用示例</h3><div><button id="copy-example" class="secondary" disabled>复制示例</button><button id="go-chat" class="primary" disabled>前往测试 ↗</button></div></div><pre id="api-example"></pre><p id="protocol-note" class="compat-note"></p><p class="muted small">公网访问请通过 HTTPS 反向代理，并设置 WB2A_PUBLIC_ORIGIN 为实际访问地址。</p></article></section>
+  <footer class="footer"><span>WorkBuddy2API · Frontend design and development by <a href="https://github.com/QuantumNous/new-api" target="_blank" rel="noopener noreferrer">New API contributors</a>.</span><span>7863</span></footer>
+ </main>
+</div>
+<script type="application/json" id="preview-data">
+{
+"accounts": [
+{"uid":"demo-account","nickname":"演示账号（模拟）","realm":"cn","credential_realm":"cn","credits":1200,"credits_known":true,"in_flight":0,"success_count":2,"err_total":0,"disabled":false,"cooling":false}
+],
+"models": [
+{"id":"cn:glm-5.2","object":"model","reasoning_supported_efforts":["low","high"]},
+{"id":"global:claude-sonnet-4.6","object":"model"}
+],
+"tasks": [
+{"id":"checkin","enabled":true,"hours":[9,21],"timezone":"Asia/Shanghai","next_at":"2026-12-04T07:55:27.061224Z"},
+{"id":"travel","enabled":true,"hours":[9,21],"timezone":"Asia/Shanghai","next_at":"2026-12-04T07:55:27.061224Z"},
+{"id":"activity","enabled":true,"hours":[10],"timezone":"Asia/Shanghai","next_at":"2026-12-04T07:55:27.061224Z"},
+{"id":"keepalive","enabled":false,"hours":[22],"timezone":"Asia/Shanghai","next_at":null},
+{"id":"school","enabled":true,"hours":[12],"timezone":"Asia/Shanghai","next_at":null},
+{"id":"cat","enabled":true,"hours":[1],"timezone":"Asia/Shanghai","next_at":"2026-12-04T07:55:27.061224Z"}
+],
+"runs": [
+{"id":"preview-history-00","task_id":"cat","source":"scheduled","request_id":"","started_at":"2026-12-04T05:55:27.061224Z","finished_at":"2026-12-04T05:57:27.061224Z","duration_ms":120000,"status":"success","accounts":[],"log":"mock-safe-log ","log_truncated":true},
+{"id":"preview-history-01","task_id":"school","source":"scheduled","request_id":"","started_at":"2026-12-04T04:55:27.061224Z","finished_at":"2026-12-04T04:57:27.061224Z","duration_ms":null,"status":"unknown","accounts":[{"after":null,"before":null,"detail":"result_unconfirmed","reward":null,"status":"unknown","uid":"mock-school"}],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-02","task_id":"travel","source":"scheduled","request_id":"","started_at":"2026-12-04T03:55:27.061224Z","finished_at":"2026-12-04T03:57:27.061224Z","duration_ms":120000,"status":"partial_failure","accounts":[{"after":{"observed_at":"2026-12-04T03:57:27.061224Z","value":100},"before":{"observed_at":"2026-12-04T03:55:27.061224Z","value":100},"detail":"mock_confirmed","reward":0,"status":"success","uid":"mock-ok"},{"after":null,"before":null,"detail":"mock_network_failure","reward":null,"status":"failed","uid":"mock-failed"}],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-03","task_id":"activity","source":"scheduled","request_id":"","started_at":"2026-12-04T02:55:27.061224Z","finished_at":"2026-12-04T02:57:27.061224Z","duration_ms":120000,"status":"failed","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-04","task_id":"checkin","source":"scheduled","request_id":"","started_at":"2026-12-04T01:55:27.061224Z","finished_at":"2026-12-04T01:57:27.061224Z","duration_ms":120000,"status":"skipped","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-05","task_id":"keepalive","source":"scheduled","request_id":"","started_at":"2026-12-04T00:55:27.061224Z","finished_at":"2026-12-04T00:57:27.061224Z","duration_ms":120000,"status":"interrupted","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-06","task_id":"cat","source":"scheduled","request_id":"","started_at":"2026-12-03T23:55:27.061224Z","finished_at":"2026-12-03T23:57:27.061224Z","duration_ms":120000,"status":"success","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-07","task_id":"school","source":"scheduled","request_id":"","started_at":"2026-12-03T22:55:27.061224Z","finished_at":"2026-12-03T22:57:27.061224Z","duration_ms":120000,"status":"success","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-08","task_id":"travel","source":"scheduled","request_id":"","started_at":"2026-12-03T21:55:27.061224Z","finished_at":"2026-12-03T21:57:27.061224Z","duration_ms":120000,"status":"unknown","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-09","task_id":"activity","source":"scheduled","request_id":"","started_at":"2026-12-03T20:55:27.061224Z","finished_at":"2026-12-03T20:57:27.061224Z","duration_ms":120000,"status":"partial_failure","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-10","task_id":"checkin","source":"scheduled","request_id":"","started_at":"2026-12-03T19:55:27.061224Z","finished_at":"2026-12-03T19:57:27.061224Z","duration_ms":120000,"status":"failed","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-11","task_id":"keepalive","source":"scheduled","request_id":"","started_at":"2026-12-03T18:55:27.061224Z","finished_at":"2026-12-03T18:57:27.061224Z","duration_ms":120000,"status":"skipped","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-12","task_id":"cat","source":"scheduled","request_id":"","started_at":"2026-12-03T17:55:27.061224Z","finished_at":"2026-12-03T17:57:27.061224Z","duration_ms":120000,"status":"interrupted","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-13","task_id":"school","source":"scheduled","request_id":"","started_at":"2026-12-03T16:55:27.061224Z","finished_at":"2026-12-03T16:57:27.061224Z","duration_ms":120000,"status":"success","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-14","task_id":"travel","source":"scheduled","request_id":"","started_at":"2026-12-03T15:55:27.061224Z","finished_at":"2026-12-03T15:57:27.061224Z","duration_ms":120000,"status":"success","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-15","task_id":"activity","source":"scheduled","request_id":"","started_at":"2026-12-03T14:55:27.061224Z","finished_at":"2026-12-03T14:57:27.061224Z","duration_ms":120000,"status":"unknown","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-16","task_id":"checkin","source":"scheduled","request_id":"","started_at":"2026-12-03T13:55:27.061224Z","finished_at":"2026-12-03T13:57:27.061224Z","duration_ms":120000,"status":"partial_failure","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-17","task_id":"keepalive","source":"scheduled","request_id":"","started_at":"2026-12-03T12:55:27.061224Z","finished_at":"2026-12-03T12:57:27.061224Z","duration_ms":120000,"status":"failed","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-18","task_id":"cat","source":"scheduled","request_id":"","started_at":"2026-12-03T11:55:27.061224Z","finished_at":"2026-12-03T11:57:27.061224Z","duration_ms":120000,"status":"skipped","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-19","task_id":"school","source":"scheduled","request_id":"","started_at":"2026-12-03T10:55:27.061224Z","finished_at":"2026-12-03T10:57:27.061224Z","duration_ms":120000,"status":"interrupted","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-20","task_id":"travel","source":"scheduled","request_id":"","started_at":"2026-12-03T09:55:27.061224Z","finished_at":"2026-12-03T09:57:27.061224Z","duration_ms":120000,"status":"success","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-21","task_id":"activity","source":"scheduled","request_id":"","started_at":"2026-12-03T08:55:27.061224Z","finished_at":"2026-12-03T08:57:27.061224Z","duration_ms":120000,"status":"success","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-22","task_id":"checkin","source":"scheduled","request_id":"","started_at":"2026-12-03T07:55:27.061224Z","finished_at":"2026-12-03T07:57:27.061224Z","duration_ms":120000,"status":"unknown","accounts":[],"log":"mock_history_event","log_truncated":false},
+{"id":"preview-history-23","task_id":"keepalive","source":"scheduled","request_id":"","started_at":"2026-12-03T06:55:27.061224Z","finished_at":"2026-12-03T06:57:27.061224Z","duration_ms":120000,"status":"partial_failure","accounts":[],"log":"mock_history_event","log_truncated":false}
+]
+}
+</script>
+<script type="module">
+// 离线原型。初始数据来自 TestAdminBrowserPreview，修改只在当前页面内有效。
+const demo = JSON.parse(document.getElementById('preview-data').textContent);
+const mixed = new URLSearchParams(location.search).has('mixed');
+const demoAccounts = {
+  cn: {...demo.accounts[0]},
+  global: {uid:'demo-global',nickname:'演示账号（模拟）',credential_realm:'global',realm:mixed?'cn':'global',in_flight:0}
+};
+if (mixed) demo.accounts.push({...demoAccounts.global});
+demo.runs[0].log = demo.runs[0].log.repeat(400);
+let auth;
+
+function previewResponse(path, data, signal) {
+  const json = (value, status = 200) => new Response(JSON.stringify(value), {status});
+  switch (path) {
+    case 'session': return json({}, 401);
+    case 'login': return data.key === 'demo'
+      ? json({csrf:'preview',global_enabled:!mixed})
+      : json({error:'管理密钥不正确'},401);
+    case 'logout': return json({});
+    case 'access': return json({api_key:'preview-api-key-mock-only'});
+    case 'models': return json({data:demo.models});
+    case 'status': return json({accounts:demo.accounts,total:demo.accounts.length,healthy:demo.accounts.length,cooling:0,disabled:0});
+    case 'accounts/remove': {
+      const account = demo.accounts.find(a => a.uid === data.uid);
+      if (!account) return json({error:'账号已不存在，请刷新列表'},404);
+      if (account.credential_realm !== data.realm) return json({error:'账号版本已变化，请刷新列表'},409);
+      demo.accounts = demo.accounts.filter(a => a !== account);
+      if (auth?.id === account.credential_realm) auth = undefined;
+      return json({removed:data.uid});
+    }
+    case 'oauth':
+      if (mixed && data.realm === 'global') return json({error:'国际版授权未启用'},400);
+      auth = {id:data.realm,status:'waiting',auth_url:'#flow',message:'正在模拟浏览器授权，请稍候。'};
+      return json(auth);
+    case 'tasks': return json({
+      items:demo.tasks,
+      active_run:demo.runs.find(run => run.status === 'running'),
+      latest_runs:demo.tasks.map(task => demo.runs.find(run => run.task_id === task.id))
+    });
+    case 'chat':
+    case 'messages': {
+      const realm = (data.request || data).model.split(':')[0];
+      const account = demo.accounts.find(a => a.realm === realm);
+      if (!account) return json({error:'当前没有此版本的已启用账号，请先添加对应账号。'},503);
+      account.in_flight++;
+      signal.addEventListener('abort', () => account.in_flight--, {once:true});
+      return previewStream(path, signal);
+    }
+  }
+  if (path.startsWith('oauth/')) {
+    if (!auth || path.split('/')[1] !== auth.id) return json({error:'授权已失效，请重新发起'},404);
+    if (!auth.polled) {
+      auth.polled = true;
+      return json(auth);
+    }
+    if (auth.id === 'global' && !data.region) {
+      return json({...auth,status:'needs_region',message:'账号需要完善注册地区，请选择你的地区',
+        countries:[{Name:'中国',IOS2:'CN'},{Name:'新加坡',IOS2:'SG'}]});
+    }
+    const account = demoAccounts[auth.id];
+    if (!demo.accounts.some(a => a.uid === account.uid)) demo.accounts.push({...account});
+    return json({...auth,status:'complete',message:'账号已添加，可前往对话测试；实际可用性以模型返回为准'});
+  }
+  if (path.startsWith('task-runs?')) {
+    const before = new URLSearchParams(path.split('?')[1]).get('before');
+    const start = demo.runs.findIndex(run => run.id === before) + 1;
+    const items = demo.runs.slice(start, start + 20);
+    return json({items,next_before:start + 20 < demo.runs.length ? items.at(-1).id : null});
+  }
+  if (path.startsWith('task-runs/')) return json(demo.runs.find(run => run.id === path.split('/')[1]));
+  if (path.startsWith('tasks/')) {
+    const run = {id:data.request_id,task_id:path.split('/')[1],source:'manual',
+      status:'running',started_at:new Date(),log:'模拟执行'};
+    const results = demo.accounts.map(a => ({uid:a.uid,status:'unknown',detail:'模拟执行',reward:null}));
+    demo.runs.unshift(run);
+    setTimeout(() => Object.assign(run, {accounts:results,status:results.length ? 'unknown' : 'skipped',
+      finished_at:new Date(),duration_ms:Date.now() - run.started_at}),3000);
+    return json(run,202);
+  }
+  throw new Error('原型中没有此操作');
+}
+
+function previewStream(path, signal) {
+  const frames = path === 'chat' ? [
+    ...['你好！','这是控制台的模拟回答。','流式显示和页面交互已连通。'].map(content => ({choices:[{delta:{content}}]})),
+    {usage:{prompt_tokens:5,completion_tokens:20,total_tokens:25}}, '[DONE]'
+  ] : [
+    ...['你好！','这是 Anthropic 协议的模拟回答。','文本与流式交互已连通。'].map(text => ({type:'content_block_delta',delta:{type:'text_delta',text}})),
+    {type:'message_stop'}
+  ];
+  return new Response(new ReadableStream({
+    start(controller) {
+      const timer = setInterval(() => {
+        const frame = frames.shift();
+        const payload = frame === '[DONE]' ? frame : JSON.stringify(frame);
+        controller.enqueue(new TextEncoder().encode('data: ' + payload + '\n\n'));
+        if (!frames.length) {
+          clearInterval(timer);
+          controller.close();
+        }
+      },600);
+      signal.addEventListener('abort', () => {
+        clearInterval(timer);
+        controller.error(signal.reason);
+      }, {once:true});
+    }
+  }));
+}
+
+document.querySelectorAll('template[data-desktop]').forEach(template => {
+  if (new URLSearchParams(location.search).has('desktop')) {
+    template.nextElementSibling.replaceWith(template.content);
+  } else {
+    template.nextElementSibling.replaceWith(template.nextElementSibling.content);
+  }
+  template.remove();
+});
+document.getElementById('auth-link').addEventListener('click', event => {
+  event.preventDefault();
+  clearTimeout(flowTimer);
+  pollFlow();
+});
+
+// console/web/app.js 快照，登录预填、请求、授权跳转和接入地址使用演示环境。
+const $ = (id) => document.getElementById(id);
+$('admin-key').value = 'demo';
+let desktopPrefilled = !!$('admin-key').value;
+let csrf = '', modelList = [], accounts = [], history = [], conversation = newConversation(), activeRequest, flowID, flowTimer;
+let page = 'overview', sessionGeneration = 0;
+let protocol = 'openai';
+let taskState = {items:[],active_run:null,latest_runs:[]}, taskHistory = [], taskBefore = null, taskStarting = false, taskPollTimer, taskRenderKey, detailController, detailGeneration = 0;
+let selectedTaskRun, historyGeneration = 0, historyLoading = false, taskHistoryKey;
+const taskIntents = new Map(), taskReads = new Set();
+function newConversation() { return `web-${Date.now()}-${Math.random().toString(36).slice(2)}`; }
+function notice(text = '') { $('notice').textContent = text; $('notice').hidden = !text; }
+async function api(path, data, signal) {
+ const generation = sessionGeneration;
+ const response = await previewResponse(path, data, signal);
+ if (path !== 'logout' && generation !== sessionGeneration) throw new Error('管理会话已退出，请重新登录');
+ if (response.status === 401 && path !== 'login' && path !== 'logout') {
+  // An initial anonymous session check must not erase the tray's one-shot prefill.
+  if (path !== 'session' || csrf || sessionGeneration !== 0) signedOut();
+  throw new Error('管理会话已过期，请重新登录');
+ }
+ return response;
+}
+async function jsonAPI(path, data, signal) {
+ const generation = sessionGeneration;
+ const response = await api(path, data, signal); let result;
+ try { result = await response.json(); } catch { throw new Error(`服务返回了非 JSON 响应（${response.status}）`); }
+ if (path !== 'logout' && generation !== sessionGeneration) throw new Error('管理会话已退出，请重新登录');
+ if (!response.ok) { const error=new Error(typeof result.error === 'string' ? result.error : result.error?.message || `请求失败（${response.status}）`);error.status=response.status;error.runID=result.run_id;throw error; }
+ return result;
+}
+function signedOut() {
+ desktopPrefilled = false;
+ sessionGeneration++;
+ csrf = ''; activeRequest?.abort(); clearTimeout(flowTimer); flowID = undefined; history = []; conversation = newConversation(); stopTaskReads(); taskIntents.clear(); taskState={items:[],active_run:null,latest_runs:[]};taskHistory=[];taskBefore=null;taskStarting=false;taskRenderKey=undefined;
+ $('messages').replaceChildren();$('task-list').replaceChildren();$('task-history-body').replaceChildren();$('task-detail').hidden=true;$('task-accounts').textContent='';$('task-log').textContent=''; $('api-key').value = ''; $('api-key').type = 'password'; $('admin-key').value = ''; $('console-view').hidden = true; $('login-view').hidden = false;
+ protocol='openai';$('prompt').value='';$('max-tokens').value='1024';$('usage').textContent='用量将在上游返回后显示';renderAccess();
+}
+async function signedIn(session) {
+ desktopPrefilled = false;
+ csrf = session.csrf; $('admin-key').value = ''; $('login-view').hidden = true; $('console-view').hidden = false;
+ $('realm').querySelector('[value="global"]').disabled = !session.global_enabled;
+ await refreshStatus(); await refreshModels();
+}
+function showPage(value) {
+ if (page === 'tasks' && value !== 'tasks') stopTaskReads(true);
+ page = value;
+ document.querySelectorAll('[data-page]').forEach(el => el.hidden = el.dataset.page !== page);
+ document.querySelectorAll('.nav[data-view]').forEach(el => el.classList.toggle('active', el.dataset.view === page));
+ $('breadcrumb-name').textContent = {overview:'运行概览',accounts:'账号管理',tasks:'自动任务',chat:'对话测试',access:'API 接入'}[page];
+ if (page !== 'access') { $('api-key').value = ''; $('api-key').type = 'password'; }
+ if (page === 'tasks') loadTaskPage();
+}
+document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showPage(button.dataset.view)));
+$('login-form').addEventListener('submit', async event => {
+ event.preventDefault(); const button = event.submitter; button.disabled = true; $('login-error').textContent = '';
+ const key = $('admin-key').value;
+ if (desktopPrefilled) { $('admin-key').value = ''; desktopPrefilled = false; }
+ try { const session = await jsonAPI('login', {key}); await signedIn(session); } catch(error) { $('login-error').textContent = error.message; } finally { button.disabled = false; }
+});
+$('logout').addEventListener('click', async () => {$('login-error').textContent='';const pending=jsonAPI('logout', {});signedOut();try {await pending;} catch(e){$('login-error').textContent=e.message;} });
+function cell(text, small) { const td = document.createElement('td'); td.textContent = text; if (small) { const s=document.createElement('small');s.textContent=small;td.append(s); } return td; }
+function renderAccounts(data) {
+ accounts = data.accounts || [];
+ $('count-total').textContent = data.total; $('count-healthy').textContent = data.healthy; $('count-limited').textContent = `${data.cooling} / ${data.disabled}`;
+ $('count-flight').textContent = accounts.reduce((n,a) => n + a.in_flight, 0);
+ $('service-state').textContent = data.total ? '网关运行中' : '运行中 · 等待添加账号';
+ $('welcome-title').textContent = data.total ? '你的网关已连接账号' : '添加第一个账号';
+ $('welcome-text').textContent = data.total ? '检查账号状态，或发出一个问题来验证模型当前的响应。' : '在浏览器中完成授权，网关会自动保存并加载账号。';
+ $('accounts-body').replaceChildren(); $('accounts-empty').hidden = accounts.length > 0;
+ for (const a of accounts) {
+  const tr=document.createElement('tr');const state=a.disabled?'已禁用':a.cooling?'冷却中':'可用';
+  const status=cell('');const badge=document.createElement('span');badge.className='badge'+(state==='可用'?'':' warn');badge.textContent=state;status.append(badge);
+  const limits=(a.rate_limited_models||[]).map(m => `${m.model} 至 ${new Date(m.until).toLocaleString()}`).join('；');
+  const version = a.credential_realm === 'global' ? '国际版' : '国内版';
+  const identity = cell(a.nickname || a.uid, `${version} · ${a.uid}`);
+  const remove = document.createElement('button');
+  remove.type = 'button'; remove.className = 'remove-account'; remove.textContent = '移除';
+  remove.setAttribute('aria-label', `移除 ${version}账号 ${a.uid}`);
+  remove.addEventListener('click', () => removeAccount(a, version, remove));
+  const action = document.createElement('td');
+  action.className = 'account-action';
+  action.append(remove);
+  tr.append(identity,status,cell(a.credits_known ? String(a.credits) : a.credits>0 ? `${a.credits}（历史）` : '待确认'),cell(`${a.success_count||0} / ${a.err_total||0}`),cell(String(a.in_flight)),cell(limits||a.disabled_reason||a.reason||'—', a.cool_remaining_sec ? `约 ${Math.ceil(a.cool_remaining_sec/60)} 分钟后恢复` : ''),action);
+  $('accounts-body').append(tr);
+ }
+ updateModelHint();
+}
+let statusRead = 0;
+async function refreshStatus() {
+ const read = ++statusRead;
+ try {
+  const status = await jsonAPI('status');
+  if (read === statusRead) renderAccounts(status);
+ } catch(e) { if (read === statusRead) notice(e.message); }
+}
+async function removeAccount(a, version, button) {
+ if (!confirm(`从当前网关移除 ${version}账号 ${a.uid}（${a.nickname || '无昵称'}）？\n将删除本地登录凭据，保留任务历史。已开始的请求或任务可能继续。不会注销上游账号，也不会撤销上游授权。`)) return;
+ button.disabled = true;
+ const generation = sessionGeneration;
+ try {
+  const result = await jsonAPI('accounts/remove', {uid:a.uid, realm:a.credential_realm});
+  if (result.removed !== a.uid) throw new Error('未收到移除确认，请刷新列表核对');
+  notice(`已从当前网关移除账号 ${a.uid}。`);
+  await refreshStatus();
+ } catch(e) {
+  if (generation === sessionGeneration) notice(`未确认移除账号 ${a.uid}。${e.message}`);
+ } finally { button.disabled = false; }
+ if (generation === sessionGeneration) $('notice').scrollIntoView({block:'nearest'});
+}
+async function refreshModels() {
+ try {
+  const models=(await jsonAPI('models')).data||[];if(activeRequest)return;
+  const previous=$('model').value,previousAccess=$('access-model').value;modelList=models;$('model').replaceChildren();$('access-model').replaceChildren();
+  for (const model of modelList) { $('model').append(new Option(model.id,model.id));$('access-model').append(new Option(model.id,model.id)); }
+  if (modelList.some(m=>m.id===previous)) $('model').value=previous;
+  else {const available=modelList.find(m=>accounts.some(a=>m.id.startsWith(`${a.realm||'cn'}:`)));if(available)$('model').value=available.id;}
+  $('access-model').value=modelList.some(m=>m.id===previousAccess)?previousAccess:$('model').value;
+  updateEfforts();renderAccess();
+ } catch(e) { notice(e.message); }
+}
+function updateModelHint() { const realm=$('model').value.startsWith('global:')?'global':'cn'; $('model-hint').textContent=accounts.some(a=>(a.realm||'cn')===realm&&!a.disabled)?'模型列表可能包含静态候选；是否可调用以实际回答为准。':'当前没有此版本的已启用账号，请先添加对应账号。'; }
+function updateEfforts() { const model=modelList.find(m=>m.id===$('model').value),previous=$('effort').value;$('effort').replaceChildren(new Option('默认',''));for(const e of model?.reasoning_supported_efforts||[])$('effort').append(new Option(e,e));$('effort').value=model?.reasoning_supported_efforts?.includes(previous)?previous:'';$('effort').disabled=!!activeRequest||protocol==='anthropic'||!model?.reasoning_supported_efforts?.length;updateModelHint(); }
+$('model').addEventListener('change',updateEfforts);
+$('refresh').addEventListener('click',async()=>{await refreshStatus();await refreshModels();});
+setInterval(()=>{if(csrf&&!document.hidden)refreshStatus();},15000);
+
+const taskNames={checkin:'签到',travel:'猫猫旅行',activity:'活跃上报',keepalive:'Token 保活',school:'开学季',cat:'夜猫子'};
+const runStatuses={running:'运行中',success:'成功',partial_failure:'部分失败',failed:'失败',skipped:'已跳过',interrupted:'已中断（结果未确认）',unknown:'结果未确认'};
+function formatTaskReward(value){return value===null||value===undefined?'未确认':String(value);}
+function formatTaskAvailability(task){return task.enabled===false?'已禁用':task.next_at?'已启用':'暂不可用 / 未知';}
+function formatRunStatus(status){return runStatuses[status]||'结果未确认';}
+function formatTaskTime(value){if(!value)return '未知';const date=new Date(value);return Number.isNaN(date.getTime())?'未知':date.toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});}
+function createTaskRequestID(){
+ if(typeof crypto.randomUUID==='function')return crypto.randomUUID();
+ const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+function cancelTaskDetail(hide=false){detailGeneration++;detailController?.abort();detailController=undefined;if(hide){selectedTaskRun=undefined;$('task-detail').hidden=true;}}
+function stopTaskReads(hideDetail=false){clearTimeout(taskPollTimer);taskPollTimer=undefined;historyGeneration++;historyLoading=false;for(const controller of taskReads)controller.abort();taskReads.clear();cancelTaskDetail(hideDetail);}
+async function taskJSON(path){
+ const controller=new AbortController();taskReads.add(controller);
+ try{return await jsonAPI(path,undefined,controller.signal);}finally{taskReads.delete(controller);}
+}
+function taskPageVisible(){return page==='tasks'&&csrf&&!document.hidden;}
+function scheduleTaskPoll(){
+ clearTimeout(taskPollTimer);taskPollTimer=undefined;
+ if(taskPageVisible())taskPollTimer=setTimeout(pollTaskRun,2000);
+}
+function scheduleTaskRetry(){clearTimeout(taskPollTimer);taskPollTimer=taskPageVisible()?setTimeout(loadTaskState,2000):undefined;}
+async function loadTaskState(schedule=true){
+ if(!taskPageVisible())return;
+ try{taskState=await taskJSON('tasks');renderTasks();$('task-live').textContent=taskState.active_run?'后台任务正在运行，页面将自动刷新。':'任务状态已刷新。';if(schedule)scheduleTaskPoll();return true;}
+ catch(error){if(error.name!=='AbortError'){$('task-live').textContent=error.message;notice(error.message);if(schedule)scheduleTaskRetry();}}
+}
+function taskRunKey(){return JSON.stringify([taskState.active_run,taskState.latest_runs]);}
+async function loadTaskHistory(reset=false,refresh=false){
+ if(!taskPageVisible())return;
+ if(reset){historyGeneration++;historyLoading=false;}
+ if(historyLoading||(!reset&&!refresh&&!taskBefore))return;
+ const generation=historyGeneration,key=taskRunKey();historyLoading=true;$('task-more').disabled=true;
+ const path='task-runs?limit=20'+(!reset&&!refresh&&taskBefore?'&before='+encodeURIComponent(taskBefore):'');
+ try{
+  const result=await taskJSON(path);if(generation!==historyGeneration||!taskPageVisible())return;
+  if(refresh){const ids=new Set(result.items.map(run=>run.id));if(!taskHistory.length)taskBefore=result.next_before;taskHistory=[...result.items,...taskHistory.filter(run=>!ids.has(run.id))];}
+  else{taskHistory=reset?result.items:[...taskHistory,...result.items];taskBefore=result.next_before;}
+  if(reset||refresh)taskHistoryKey=key;renderTaskHistory();
+ }catch(error){if(generation===historyGeneration&&error.name!=='AbortError')notice(error.message);}
+ finally{if(generation===historyGeneration){historyLoading=false;$('task-more').disabled=false;}}
+}
+async function loadTaskPage(){
+ stopTaskReads();taskHistory=[];taskBefore=null;renderTaskHistory();await Promise.all([loadTaskState(),loadTaskHistory(true)]);
+}
+function renderTasks(){
+ const key=JSON.stringify([taskState,taskStarting,[...taskIntents.keys()]]);if(key===taskRenderKey)return;taskRenderKey=key;
+ const list=$('task-list');list.replaceChildren();const active=taskState.active_run;
+ for(const task of taskState.items||[]){
+  const card=document.createElement('article');card.className='panel task-card';
+  const heading=document.createElement('div');heading.className='task-card-heading';const title=document.createElement('h3');title.textContent=taskNames[task.id]||task.id;const badge=document.createElement('span');badge.className='badge'+(task.enabled===false?' warn':'');badge.textContent=formatTaskAvailability(task);heading.append(title,badge);
+  const hours=document.createElement('p');hours.className='muted small';hours.textContent=`配置时间：${(task.hours||[]).map(hour=>String(hour).padStart(2,'0')+':00').join('、')||'未知'} · ${task.timezone==='Asia/Shanghai'?'北京时间':task.timezone||'时区未知'}`;
+  const next=document.createElement('p');next.className='small';next.textContent=task.enabled===false?'下次执行：已禁用':`下次执行：${task.next_at?formatTaskTime(task.next_at):'暂不可用 / 未知'}`;
+  const latest=(taskState.latest_runs||[]).find(run=>run.task_id===task.id);const summary=document.createElement('p');summary.className='muted small';summary.textContent=active?.task_id===task.id?`当前：${formatRunStatus(active.status)}`:latest?`最近：${formatRunStatus(latest.status)} · ${formatTaskTime(latest.started_at)}`:'最近：暂无记录';
+  const actions=document.createElement('div');actions.className='task-actions';const run=document.createElement('button');run.className='primary';run.textContent=active?.task_id===task.id?'运行中':taskIntents.has(task.id)?'重试同一操作':'立即执行';run.disabled=task.enabled===false||taskStarting||!!active;run.addEventListener('click',()=>triggerTask(task.id));actions.append(run);
+  if(latest){const detail=document.createElement('button');detail.className='secondary';detail.textContent='查看记录';detail.addEventListener('click',()=>loadTaskDetail(latest.id));actions.append(detail);}
+  card.append(heading,hours,next,summary,actions);list.append(card);
+ }
+}
+async function triggerTask(taskID){
+ const task=(taskState.items||[]).find(item=>item.id===taskID);if(taskStarting||taskState.active_run||!task||task.enabled===false)return;
+ const generation=sessionGeneration;taskStarting=true;const requestID=taskIntents.get(taskID)||createTaskRequestID();taskIntents.set(taskID,requestID);renderTasks();notice('');
+ try{
+  const run=await jsonAPI('tasks/'+taskID+'/runs',{request_id:requestID});if(generation!==sessionGeneration)return;taskIntents.delete(taskID);taskState.active_run=run;renderTaskDetail(run);await Promise.all([loadTaskState(),loadTaskHistory(true)]);
+ }catch(error){if(generation!==sessionGeneration)return;if(error.status===409&&error.runID){taskIntents.delete(taskID);await loadTaskDetail(error.runID);await loadTaskState();}else notice(error.message+'；再次点击会沿用同一请求标识。');}
+ finally{if(generation===sessionGeneration){taskStarting=false;renderTasks();}}
+}
+async function pollTaskRun(){
+ if(!taskPageVisible())return;
+ clearTimeout(taskPollTimer);taskPollTimer=undefined;
+ try{
+  if(!await loadTaskState(false))return;
+  if(selectedTaskRun&&!$('task-detail').hidden)await loadTaskDetail(selectedTaskRun,false);
+  if(taskHistoryKey!==taskRunKey())await loadTaskHistory(false,true);
+ }finally{scheduleTaskPoll();}
+}
+function appendHistoryCell(row,text){const td=document.createElement('td');td.textContent=text;row.append(td);}
+function renderTaskHistory(){
+ const body=$('task-history-body');body.replaceChildren();$('task-history-empty').hidden=taskHistory.length>0;$('task-more').hidden=!taskBefore;
+ for(const run of taskHistory){const row=document.createElement('tr');appendHistoryCell(row,taskNames[run.task_id]||run.task_id);appendHistoryCell(row,formatRunStatus(run.status));appendHistoryCell(row,formatTaskTime(run.started_at));appendHistoryCell(row,run.source==='scheduled'?'计划':'手动');const action=document.createElement('td');const button=document.createElement('button');button.className='quiet';button.textContent='查看详情';button.addEventListener('click',()=>loadTaskDetail(run.id));action.append(button);row.append(action);body.append(row);}
+}
+function formatBalance(balance){return balance?`余额 ${balance.value}（观测于 ${formatTaskTime(balance.observed_at)}）`:'余额未观测';}
+function renderTaskDetail(run,scroll=true){
+ selectedTaskRun=run.id;
+ $('task-detail').hidden=false;$('task-detail-title').textContent=`${taskNames[run.task_id]||run.task_id} · ${formatRunStatus(run.status)}`;
+ const finish=run.status==='interrupted'?`观察时间：${formatTaskTime(run.finished_at)}（不代表真实业务结束）`:`结束时间：${formatTaskTime(run.finished_at)}`;
+ $('task-detail-meta').textContent=`开始时间：${formatTaskTime(run.started_at)} · ${finish} · 耗时：${run.duration_ms===null||run.duration_ms===undefined?'未知':run.duration_ms+' ms'}`;
+ $('task-accounts').textContent=(run.accounts||[]).map(account=>`${account.uid} · ${formatRunStatus(account.status)} · ${account.detail||'无补充说明'}\n${formatBalance(account.before)} → ${formatBalance(account.after)} · 已确认奖励：${formatTaskReward(account.reward)}`).join('\n\n')||'没有账号结果。';
+ $('task-log').textContent=run.log||'没有日志摘要。';$('task-log-truncated').hidden=!run.log_truncated;if(scroll)$('task-detail').scrollIntoView({block:'nearest'});
+}
+async function loadTaskDetail(id,scroll=true){
+ if(!scroll&&(detailController||selectedTaskRun!==id||$('task-detail').hidden))return;
+ selectedTaskRun=id;
+ cancelTaskDetail();const generation=detailGeneration;const controller=new AbortController();detailController=controller;taskReads.add(controller);
+ try{const run=await jsonAPI('task-runs/'+encodeURIComponent(id),undefined,controller.signal);if(generation===detailGeneration&&selectedTaskRun===id&&taskPageVisible())renderTaskDetail(run,scroll);}
+ catch(error){if(generation===detailGeneration&&error.name!=='AbortError')notice(error.message);}
+ finally{taskReads.delete(controller);if(detailController===controller)detailController=undefined;}
+}
+$('task-refresh').addEventListener('click',loadTaskPage);
+$('task-more').addEventListener('click',()=>loadTaskHistory(false));
+$('task-detail-close').addEventListener('click',()=>cancelTaskDetail(true));
+document.addEventListener?.('visibilitychange',()=>{if(document.hidden)stopTaskReads();else if(page==='tasks')pollTaskRun();});
+
+$('add-account').addEventListener('submit',async event=>{
+ event.preventDefault();clearTimeout(flowTimer);const button=event.submitter;button.disabled=true;notice('');
+ try {
+  const flow=await jsonAPI('oauth',{realm:$('realm').value});flowID=flow.id;renderFlow(flow);
+  pollFlow();
+ } catch(e){notice(e.message);}finally{button.disabled=false;}
+});
+function renderFlow(flow){
+ $('flow').hidden=false;$('flow-label').textContent={waiting:'等待授权',retry:'等待重试',needs_region:'需要补充地区',complete:'授权完成',failed:'授权失败'}[flow.status]||flow.status;
+ $('flow-message').textContent=flow.message;$('auth-link').href=flow.auth_url;$('auth-link').hidden=flow.status==='complete';
+ $('region-form').hidden=flow.status!=='needs_region';$('flow-retry').hidden=flow.status!=='retry';
+ if(flow.countries){$('region').replaceChildren(new Option('请选择你的注册地区',''));for(const c of flow.countries)$('region').append(new Option(c.Name||c.EnName,c.IOS2));}
+}
+async function pollFlow(){
+ const id=flowID;if(!id||!csrf)return;
+ try{const flow=await jsonAPI(`oauth/${id}/poll`,{});if(id!==flowID)return;renderFlow(flow);
+  if(flow.status==='complete'){await refreshStatus();await refreshModels();return;}
+  if(flow.status==='failed'||flow.status==='needs_region')return;
+  flowTimer=setTimeout(pollFlow,flow.status==='retry'?10000:2500);
+ }catch(e){$('flow-message').textContent=e.message;$('flow-retry').hidden=false;}
+}
+$('flow-retry').addEventListener('click',()=>{clearTimeout(flowTimer);pollFlow();});
+$('region-form').addEventListener('submit',async event=>{
+ event.preventDefault();if(!$('region').value)return;const button=event.submitter;button.disabled=true;
+ try{const flow=await jsonAPI(`oauth/${flowID}/region`,{region:$('region').value});renderFlow(flow);if(flow.status==='complete'){await refreshStatus();await refreshModels();}else if(flow.status==='retry'){flowTimer=setTimeout(pollFlow,10000);}}catch(e){notice(e.message);}finally{button.disabled=false;}
+});
+
+function message(role,text){
+ $('messages').querySelector('.chat-empty')?.remove();const el=document.createElement('div');el.className='message '+role;
+ const label=document.createElement('span');label.className='role';label.textContent=role==='user'?'你':'ASSISTANT';const content=document.createElement('div');content.textContent=text;
+ el.append(label,content);$('messages').append(el);el.scrollIntoView({block:'nearest'});return{el,content};
+}
+function clearChat(){history=[];conversation=newConversation();$('messages').replaceChildren();$('usage').textContent='用量将在上游返回后显示';}
+function setProtocol(value){
+ if(activeRequest||!['openai','anthropic'].includes(value)||value===protocol)return;
+ protocol=value;clearChat();updateEfforts();renderAccess();
+}
+function renderAccess(){
+ const anthropic=protocol==='anthropic',model=$('access-model').value;
+ document.querySelectorAll('[data-protocol]').forEach(button=>{button.setAttribute('aria-pressed',String(button.dataset.protocol===protocol));button.disabled=!!activeRequest;});
+ $('effort').hidden=$('effort-label').hidden=anthropic;
+ $('max-tokens').hidden=$('max-tokens-label').hidden=!anthropic;
+ $('base-url').value='http://127.0.0.1:7863'+(anthropic?'':'/v1');
+ $('api-endpoint').value='http://127.0.0.1:7863'+(anthropic?'/v1/messages':'/v1/chat/completions');
+ $('api-auth').textContent=anthropic?'x-api-key · anthropic-version: 2023-06-01':'Authorization: Bearer <API Key>';
+ $('protocol-support').textContent=anthropic?'Anthropic · Beta 测试 · Messages 转换':'OpenAI · Chat Completions';
+ $('protocol-note').textContent=anthropic?'Base URL 使用站点根地址，SDK 会追加 /v1/messages。API 支持文本、工具、部分媒体与无签名 thinking 转换，能力取决于模型；网页用于对话测试。不支持显式 tool_choice、beta 扩展或完整 Claude Code；详细限制见 README。':'Base URL 包含 /v1，支持 Chat Completions 与无状态 POST /responses；Responses 多轮需发送完整历史，不提供 response 存储或 Files API，详细限制见 README。';
+ const available=modelList.some(item=>item.id===model);
+ $('copy-example').disabled=!available||!!activeRequest;$('go-chat').disabled=!available||!!activeRequest;
+ if(!available){$('api-example').textContent='暂无可选模型，请先刷新模型列表。';return;}
+ const body={model,...(anthropic?{max_tokens:1024}:{}),messages:[{role:'user',content:'你好'}],stream:true};
+ const auth=anthropic?'  -H "x-api-key: <你的 API Key>" \\\n  -H "anthropic-version: 2023-06-01"':'  -H "Authorization: Bearer <你的 API Key>"';
+ const json=JSON.stringify(body,null,2).replace(/'/g,"'\\''");
+ $('api-example').textContent=`curl ${$('api-endpoint').value} \\\n${auth} \\\n  -H "Content-Type: application/json" \\\n  -d '${json}'`;
+}
+document.querySelectorAll('[data-protocol]').forEach(button=>button.addEventListener('click',()=>setProtocol(button.dataset.protocol)));
+$('access-model').addEventListener('change',renderAccess);
+$('copy-example').addEventListener('click',async()=>{if($('copy-example').disabled)return;try{await navigator.clipboard.writeText($('api-example').textContent);notice('调用示例已复制，请替换 API Key 占位符');}catch{notice('浏览器不允许自动复制，请手动复制下方示例');}});
+$('go-chat').addEventListener('click',()=>{if(activeRequest||$('go-chat').disabled)return;$('model').value=$('access-model').value;updateEfforts();showPage('chat');});
+function chatControls(){
+ for(const id of ['model','access-model','clear-chat','send-chat','max-tokens'])$(id).disabled=!!activeRequest;
+ $('stop-chat').hidden=!activeRequest;
+ renderAccess();
+}
+$('clear-chat').addEventListener('click',()=>{if(activeRequest)return;clearChat();});
+$('stop-chat').addEventListener('click',()=>activeRequest?.abort());
+$('prompt').addEventListener('keydown', event => {
+ if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+ // Safari 确认候选词时可能先结束组合输入，再发出 keyCode 229。
+ if (event.isComposing || event.keyCode === 229) return;
+ event.preventDefault();
+ if (!event.repeat && !$('send-chat').disabled && event.target.value.trim()) {
+  $('chat-form').requestSubmit($('send-chat'));
+ }
+});
+$('chat-form').addEventListener('submit',async event=>{
+ event.preventDefault();if(activeRequest)return;const text=$('prompt').value.trim();if(!text)return;
+ const requestProtocol=protocol,generation=sessionGeneration;
+ if(requestProtocol==='anthropic'&&(!Number.isSafeInteger(Number($('max-tokens').value))||Number($('max-tokens').value)<=0)){notice('最大输出 tokens 必须是安全的正整数');return;}
+ notice('');message('user',text);$('prompt').value='';const answer=message('assistant','正在等待模型…');
+ const controller=new AbortController();activeRequest=controller;chatControls();$('effort').disabled=true;
+ let content='',reasoning='',details,reasonText,usage,finished=false;const tools=new Map();const outgoing=[...history,{role:'user',content:text}];
+ try{
+  const body={model:$('model').value,messages:outgoing,stream:true,conversationId:conversation};if($('effort').value)body.reasoning_effort=$('effort').value;
+  const anthropicBody={model:$('model').value,max_tokens:Number($('max-tokens').value),messages:outgoing,stream:true};
+  const response=requestProtocol==='anthropic'?await api('messages',{conversation_id:conversation,request:anthropicBody},controller.signal):await api('chat',body,controller.signal);
+  if(!response.ok){const err=await response.json();throw new Error(err.error?.message||err.error||`HTTP ${response.status}`);}
+  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
+  const processFrame=frame=>{
+   const payload=frame.split('\n').filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trimStart()).join('\n');if(!payload)return;
+   if(payload==='[DONE]'){if(requestProtocol==='openai')finished=true;return;}
+   const part=JSON.parse(payload);if(part.error)throw new Error(part.error.message||'上游流式响应发生错误');
+   if(requestProtocol==='anthropic'){
+    if(part.type==='error')throw new Error('上游流式响应发生错误');
+    if(part.type==='content_block_delta'&&part.delta?.type==='text_delta'){content+=part.delta.text||'';answer.content.textContent=content;}
+    if(part.type==='message_delta'&&part.usage)usage=part.usage;
+    if(part.type==='message_stop')finished=true;
+    $('messages').scrollTop=$('messages').scrollHeight;return;
+   }
+   const delta=part.choices?.[0]?.delta||{};content+=delta.content||'';
+   if(delta.reasoning_content){reasoning+=delta.reasoning_content;if(!details){details=document.createElement('details');const summary=document.createElement('summary');summary.textContent='查看推理内容';reasonText=document.createElement('pre');details.append(summary,reasonText);answer.el.insertBefore(details,answer.content);}reasonText.textContent=reasoning;}
+   for(const call of delta.tool_calls||[]){const prev=tools.get(call.index)||{name:'',arguments:''};prev.name+=call.function?.name||'';prev.arguments+=call.function?.arguments||'';tools.set(call.index,prev);}
+   const toolText=tools.size?'\n\n工具调用（仅展示，不执行）：\n'+[...tools.values()].map(t=>`${t.name}\n${t.arguments}`).join('\n'):'';
+   answer.content.textContent=content+toolText||'模型正在思考…';
+   if(part.usage)usage=part.usage;
+   $('messages').scrollTop=$('messages').scrollHeight;
+  };
+  while(true){const{value,done}=await reader.read();if(controller.signal.aborted){const error=new Error('已停止生成');error.name='AbortError';throw error;}buffer+=done?decoder.decode():decoder.decode(value,{stream:true});buffer=buffer.replace(/\r\n/g,'\n');let split;while((split=buffer.indexOf('\n\n'))>=0){processFrame(buffer.slice(0,split));buffer=buffer.slice(split+2);}if(done){if(buffer.trim())processFrame(buffer);break;}}
+  if(!finished)throw new Error('响应提前中断，可重新发送问题');
+  if(!content&&!tools.size)answer.content.textContent='模型未返回文本内容。';
+  history=[...outgoing,{role:'assistant',content:content||(requestProtocol==='openai'?'[本轮返回了工具调用，控制台未执行工具]':'')}];
+  $('usage').textContent=requestProtocol==='anthropic'?(usage?.input_tokens!=null||usage?.output_tokens!=null?`输入 ${usage.input_tokens??'—'} · 输出 ${usage.output_tokens??'—'} tokens`:'上游未返回用量'):(usage?`输入 ${usage.prompt_tokens??'—'} · 输出 ${usage.completion_tokens??'—'} · 总计 ${usage.total_tokens??'—'} tokens`:'上游未返回用量');
+ }catch(e){if(generation===sessionGeneration){const msg=e.name==='AbortError'?'已停止生成':e.message;answer.content.textContent=(content?content+'\n\n':'')+msg;$('usage').textContent=msg;}}
+ finally{controller.abort();activeRequest=undefined;chatControls();updateEfforts();if(generation===sessionGeneration)refreshStatus();}
+});
+renderAccess();
+$('reveal-key').addEventListener('click',async()=>{try{$('api-key').value=(await jsonAPI('access',{})).api_key;$('api-key').type='text';}catch(e){notice(e.message);}});
+$('copy-key').addEventListener('click',async()=>{const generation=sessionGeneration;try{if(!$('api-key').value)$('api-key').value=(await jsonAPI('access',{})).api_key;await navigator.clipboard.writeText($('api-key').value);if(generation===sessionGeneration)notice('API Key 已复制');}catch{if(generation!==sessionGeneration)return;$('api-key').type='text';$('api-key').select();notice('浏览器不允许自动复制，请手动复制选中的密钥');}});
+jsonAPI('session').then(signedIn).catch(()=>{});
+</script>
+</body></html>

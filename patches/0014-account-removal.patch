@@ -1,0 +1,231 @@
+--- a/internal/pool/entry.go
++++ b/internal/pool/entry.go
+@@ -27,6 +27,8 @@
+ 
+ // Status 单个账号对外暴露的状态（脱敏）。
+ type Status struct {
++	CredentialRealm string `json:"credential_realm"` // Identity before routing overrides.
++
+ 	UID           string    `json:"uid"`
+ 	Realm         string    `json:"realm,omitempty"`
+ 	Nickname      string    `json:"nickname,omitempty"`
+--- a/internal/pool/state.go
++++ b/internal/pool/state.go
+@@ -401,6 +401,7 @@
+ 		// 普通软冷却（无模型级表）/硬冷却不产生台账（零回归）。
+ 		RateLimitedModels: p.rateLimitedModelsLocked(e, now),
+ 		Realm:             e.a.Realm(),
++		CredentialRealm:   accountRealm(e.a),
+ 		Nickname:          e.a.Nickname,
+ 		Credits:           e.credits,
+ 		CreditsKnown:      e.creditsKnown,
+--- a/internal/pool/pool.go
++++ b/internal/pool/pool.go
+@@ -11,6 +11,8 @@
+ )
+ 
+ type Pool struct {
++	membership sync.RWMutex // Taken before mu when replacing or removing a live account.
++
+ 	mu      sync.RWMutex
+ 	byUID   map[string]*entry
+ 	stateFp string
+@@ -128,6 +130,10 @@
+ 	if !ok {
+ 		return false
+ 	}
++	return e.acquire(limit)
++}
++
++func (e *entry) acquire(limit int) bool {
+ 	if limit <= 0 {
+ 		// 不限：计数仍累加（供状态观测），但永不拒绝。
+ 		e.inFlight.Add(1)
+@@ -152,6 +158,10 @@
+ 	if !ok {
+ 		return
+ 	}
++	e.release()
++}
++
++func (e *entry) release() {
+ 	for {
+ 		cur := e.inFlight.Load()
+ 		if cur <= 0 {
+@@ -173,6 +183,8 @@
+ 
+ // startFlusher 每 flushInterval 检查 dirty 标志，有变更则 saveLocked 落盘。
+ func (p *Pool) Add(a *auth.Auth) {
++	p.membership.Lock()
++	defer p.membership.Unlock()
+ 	p.mu.Lock()
+ 	defer p.mu.Unlock()
+ 	p.upsertLocked(a)
+@@ -181,6 +193,8 @@
+ // SyncToDir 用最新扫描结果对齐池：新账号加入、消失的账号剔除（状态保留）。
+ // 剔除结果持久化回 state.json，避免已删账号在下次启动时被 load() 复活。
+ func (p *Pool) SyncToDir(auths []*auth.Auth) {
++	p.membership.Lock()
++	defer p.membership.Unlock()
+ 	p.mu.Lock()
+ 	defer p.mu.Unlock()
+ 	seen := make(map[string]bool, len(auths))
+--- a/internal/server/handler.go
++++ b/internal/server/handler.go
+@@ -357,7 +357,7 @@
+ 	infos, err := h.cfg.Upstream.FetchModels(acct)
+ 	if err != nil || len(infos) == 0 {
+ 		// 拉取失败惩罚该账号，避免下次 Pick 又选中同一个反复失败；lastFail 保持全局负缓存。
+-		h.cfg.Pool.NoteError(acct.UID)
++		h.cfg.Pool.WithCurrent(acct, func() { h.cfg.Pool.NoteError(acct.UID) })
+ 		dynamicModelsCache.Lock()
+ 		dynamicModelsCache.lastFail = time.Now()
+ 		dynamicModelsCache.Unlock()
+@@ -443,18 +443,14 @@
+ 	}
+ 
+ 	// 在途租约：成功选中即占名额；函数出口（含成功 return 与 panic）统一释放。
+-	var heldUID string
+-	defer func() {
+-		if heldUID != "" {
+-			h.cfg.Pool.Release(heldUID)
+-		}
+-	}()
++	var release func()
+ 	releaseHeld := func() {
+-		if heldUID != "" {
+-			h.cfg.Pool.Release(heldUID)
+-			heldUID = ""
+-		}
+-	}
++		if release != nil {
++			release()
++			release = nil
++		}
++	}
++	defer releaseHeld()
+ 	// unbindSticky 解绑当前会话粘性号（stickyUID 非空时）。供「粘性号不可用/被抢」与 fail 共用。
+ 	// 幂等：stickyUID 已空则空操作；不会误解绑其他轮的绑定。仅当 Session != nil 时 stickyUID 才会非空。
+ 	unbindSticky := func() {
+@@ -536,7 +532,8 @@
+ 		tried[acct.UID] = true
+ 
+ 		// 占用在途名额：Pick 已跳过满额账号，此处 CAS 兜底并发抢名额的竞态。
+-		if !h.cfg.Pool.Acquire(acct.UID) {
++		release = h.cfg.Pool.AcquireAccount(acct)
++		if release == nil {
+ 			// 若被抢的正是粘性号，立即解绑并回落普通轮换，避免下一轮仍撞同一个
+ 			// 满载粘性号再浪费一次 PickByUID 往返（语义与 fail()/PickByUID-nil 的解绑一致）。
+ 			if stickyUID != "" && acct.UID == stickyUID {
+@@ -544,7 +541,6 @@
+ 			}
+ 			continue // 最后一个名额被并发抢走 → 换号
+ 		}
+-		heldUID = acct.UID
+ 
+ 		// token 临近过期 → 先 refresh（失败冷却换号）
+ 		if acct.NeedsRefresh(h.cfg.RefreshSkew) {
+@@ -554,9 +550,9 @@
+ 				if errors.As(err, &ue) && ue.Kind == upstream.ErrSessionDead {
+ 					// 12153 一次失败不杀号（临时触发会误杀）：与 scheduler keepalive/checkin
+ 					// 同口径走连续计数，达到 sessionDeadThreshold 才禁用。
+-					h.cfg.Pool.NoteSessionDead(acct.UID)
++					h.cfg.Pool.WithCurrent(acct, func() { h.cfg.Pool.NoteSessionDead(acct.UID) })
+ 				} else {
+-					h.cfg.Pool.NoteError(acct.UID)
++					h.cfg.Pool.WithCurrent(acct, func() { h.cfg.Pool.NoteError(acct.UID) })
+ 				}
+ 				fail(acct.UID)
+ 				continue
+@@ -606,7 +602,6 @@
+ 				// （此前会落到 503 no_healthy_account + lastErr 泄露 11128 与账号语义）。
+ 				// 不罚账号（ErrContentBlocked 分支无冷却/熔断/NoteError），但 content_blocked
+ 				// 是本请求的终态——换任何账号都会撞同一审核，轮转纯属浪费时间。
+-				h.applyErrorPolicy(acct.UID, kind, string(respBody), bareModel)
+ 				fail(acct.UID)
+ 				msg := upstream.ContentBlockedClientMessage(string(respBody))
+ 				writeOpenAIError(w, http.StatusBadRequest, "content_blocked", msg)
+@@ -614,11 +609,11 @@
+ 				return
+ 			}
+ 			lastErr = &upstream.Error{Kind: kind, Status: status, Msg: string(respBody)}
+-			h.applyErrorPolicy(acct.UID, kind, string(respBody), bareModel)
++			h.cfg.Pool.WithCurrent(acct, func() { h.applyErrorPolicy(acct.UID, kind, string(respBody), bareModel) })
+ 			fail(acct.UID)
+ 			continue
+ 		}
+-		h.cfg.Pool.NoteSuccess(acct.UID)
++		h.cfg.Pool.WithCurrent(acct, func() { h.cfg.Pool.NoteSuccess(acct.UID) })
+ 		// 粘性跟随最终成功号：本轮成功的账号成为该会话的粘性绑定（覆盖旧绑定）。
+ 		// 若 sticky 号失败、轮换到别的号成功，这里把会话重绑到新号，多轮对话下一跳不再随机抽。
+ 		if sessKey != "" && h.cfg.Session != nil {
+@@ -640,7 +635,7 @@
+ 			// 成本账本：末帧 usage 带 credit 与 token 总数时记录实测单价，
+ 			// 供下次选号把免费/便宜的号排在前面。
+ 			if credit, ok := stats.Credit(); ok {
+-				h.cfg.Pool.NoteModelCost(acct.UID, bareModel, credit, stats.TotalTokens())
++				h.cfg.Pool.WithCurrent(acct, func() { h.cfg.Pool.NoteModelCost(acct.UID, bareModel, credit, stats.TotalTokens()) })
+ 			} else if _, hasUsage := stats.Tokens(); hasUsage {
+ 				// R9(c) 防护观测：usage 存在但 credit 缺失（如 global SSE 末帧未带 credit）。
+ 				// 不算合法成本观测（缺失≠0），仅记一条 WARN 协助排障，绝不写入账本。
+@@ -662,7 +657,7 @@
+ 		st.toks = completionTokens(resp)
+ 		// 成本账本（非流式）：从聚合响应的 usage 取 credit 与 token 总数。
+ 		if credit, total, ok := usageCreditTotal(resp); ok {
+-			h.cfg.Pool.NoteModelCost(acct.UID, bareModel, credit, total)
++			h.cfg.Pool.WithCurrent(acct, func() { h.cfg.Pool.NoteModelCost(acct.UID, bareModel, credit, total) })
+ 		}
+ 		return
+ 	}
+--- a/internal/scheduler/scheduler.go
++++ b/internal/scheduler/scheduler.go
+@@ -304,9 +304,11 @@
+ 				log.Printf("checkin %s refresh: %v", logfmt.UID8(st.UID), err)
+ 				var ue *upstream.Error
+ 				if errors.As(err, &ue) && ue.Kind == upstream.ErrSessionDead {
+-					if s.cfg.Pool.NoteSessionDead(st.UID) {
+-						log.Printf("WARN: checkin %s: 连续 %d 次 12153 session dead — 禁用", logfmt.UID8(st.UID), pool.SessionDeadThreshold())
+-					}
++					s.cfg.Pool.WithCurrent(a, func() {
++						if s.cfg.Pool.NoteSessionDead(st.UID) {
++							log.Printf("WARN: checkin %s: 连续 %d 次 12153 session dead — 禁用", logfmt.UID8(st.UID), pool.SessionDeadThreshold())
++						}
++					})
+ 				}
+ 				// 刷新只是"提前补票"：token 若仍有效，继续照常签到（否则刷新接口抖动
+ 				// 会让本可成功的签到被白白跳过）；真正过期才判定失败。
+@@ -349,8 +351,10 @@
+ 			out = append(out, oc)
+ 			continue
+ 		}
+-		s.cfg.Pool.ReenableIfCredits(st.UID, remain)
+-		s.cfg.Pool.SetCreditsDetailed(st.UID, remain, buckets.Expiring)
++		s.cfg.Pool.WithCurrent(a, func() {
++			s.cfg.Pool.ReenableIfCredits(st.UID, remain)
++			s.cfg.Pool.SetCreditsDetailed(st.UID, remain, buckets.Expiring)
++		})
+ 		oc.Credits = &remain
+ 		switch oc.Status {
+ 		case CheckinOK:
+@@ -479,14 +483,16 @@
+ 			log.Printf("keepalive %s: %v", logfmt.UID8(st.UID), err)
+ 			var ue *upstream.Error
+ 			if errors.As(err, &ue) && ue.Kind == upstream.ErrSessionDead {
+-				if s.cfg.Pool.NoteSessionDead(st.UID) {
+-					log.Printf("WARN: keepalive %s: 连续 %d 次 12153 session dead — 禁用", logfmt.UID8(st.UID), pool.SessionDeadThreshold())
+-				}
++				s.cfg.Pool.WithCurrent(a, func() {
++					if s.cfg.Pool.NoteSessionDead(st.UID) {
++						log.Printf("WARN: keepalive %s: 连续 %d 次 12153 session dead — 禁用", logfmt.UID8(st.UID), pool.SessionDeadThreshold())
++					}
++				})
+ 			}
+ 			continue
+ 		}
+-		s.cfg.Pool.ClearSessionDead(st.UID) // 刷新成功清误判计数，失败不该累计
+-		a.BackfillRealm()                   // 老 auth 空 realm → 落盘前补标识（幂等：已有不动）
++		s.cfg.Pool.WithCurrent(a, func() { s.cfg.Pool.ClearSessionDead(st.UID) }) // 刷新成功清误判计数，失败不该累计
++		a.BackfillRealm()                                                         // 老 auth 空 realm → 落盘前补标识（幂等：已有不动）
+ 		if err := a.SaveAtomic(); err != nil {
+ 			log.Printf("keepalive %s save: %v", logfmt.UID8(st.UID), err)
+ 			s.observe(AccountResult{UID: st.UID, Status: "failed", Detail: "save_failed"})

@@ -41,3 +41,6 @@ LOOP.md
 PLAN.md
 SPEC.md
 *.log
+
+# docs
+/docs/design/Beta

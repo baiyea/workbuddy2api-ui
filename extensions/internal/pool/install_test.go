@@ -48,6 +48,25 @@ func TestInstallRejectsCrossRealmWhenGlobalRoutingDisabled(t *testing.T) {
 			if !bytes.Equal(diskAfter, diskBefore) {
 				t.Error("rejected authorization changed persisted credentials")
 			}
+			dir := filepath.Dir(a.FilePath)
+			if st := p.List()[0]; st.CredentialRealm != "global" || st.Realm != "cn" {
+				t.Error("account list must report identity independently of routing")
+			}
+			if err := p.Remove(dir, a.UID, "cn"); err == nil {
+				t.Fatal("removed international credentials as domestic")
+			}
+			if err := os.WriteFile(a.FilePath, []byte(`{"uid":"one","accessToken":"cn-at","realm":"cn"}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Remove(dir, a.UID, "global"); err == nil {
+				t.Fatal("removed credentials whose identity changed on disk")
+			}
+			if err := os.WriteFile(a.FilePath, diskBefore, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Remove(dir, a.UID, "global"); err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }

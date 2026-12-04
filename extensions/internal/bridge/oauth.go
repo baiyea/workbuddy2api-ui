@@ -44,6 +44,21 @@ func (h *handler) cleanupLocked() {
 	}
 }
 
+func (h *handler) removeLoginAccount(uid, realm string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.cfg.Pool.Remove(h.cfg.AuthDir, uid, realm); err != nil {
+		return err
+	}
+	for id, f := range h.flows {
+		if f.account != nil && f.account.UID == uid {
+			f.cancel()
+			delete(h.flows, id)
+		}
+	}
+	return nil
+}
+
 func (h *handler) cancelOwner(w http.ResponseWriter, r *http.Request) {
 	owner := r.Header.Get("X-Console-Owner")
 	if r.PathValue("owner") != owner {
@@ -176,6 +191,10 @@ func (h *handler) pollLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err = h.cfg.Pool.Install(acct)
+		if err == nil {
+			// Bind under h.mu so removal cannot miss a just-installed flow.
+			f.account = private
+		}
 		h.mu.Unlock()
 		if err != nil {
 			f.status = "failed"
@@ -183,7 +202,6 @@ func (h *handler) pollLogin(w http.ResponseWriter, r *http.Request) {
 			f.respond(w)
 			return
 		}
-		f.account = private
 	}
 	h.finishLogin(f)
 	f.respond(w)
@@ -216,10 +234,10 @@ func (h *handler) finishLogin(f *loginFlow) {
 			f.message = "凭据已保存，试用额度激活未成功；稍后自动重试"
 			return
 		}
+		live := h.cfg.Pool.AuthByUID(a.UID)
 		if f.ctx.Err() != nil {
 			return
 		}
-		live := h.cfg.Pool.AuthByUID(a.UID)
 		if live == nil {
 			f.status, f.message = "failed", "账号已被移除，请重新添加"
 			return
@@ -237,8 +255,12 @@ func (h *handler) finishLogin(f *loginFlow) {
 	if f.ctx.Err() != nil {
 		return
 	}
-	if remain, err := h.cfg.Upstream.UserResourceContext(f.ctx, a); err == nil && f.ctx.Err() == nil {
-		h.cfg.Pool.SetCredits(a.UID, remain)
+	if remain, err := h.cfg.Upstream.UserResourceContext(f.ctx, a); err == nil {
+		h.mu.Lock()
+		if f.ctx.Err() == nil {
+			h.cfg.Pool.SetCredits(a.UID, remain)
+		}
+		h.mu.Unlock()
 	}
 	if f.ctx.Err() != nil {
 		return

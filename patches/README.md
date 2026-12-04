@@ -7,7 +7,7 @@ Baseline: Sliverkiss/workbuddy2api commit
 `c576b489fa22e3c156e960ee6336c4e653a0d95c`. Apply only through
 `python3 scripts/overlay.py prepare --output ABS_NEW_DIRECTORY`; never edit
 `upstream/`. New source and tests live in `extensions/`, not in these patches.
-`series` is the explicit application order: 0001 through 0008.
+`series` defines the application order.
 For a deliberate upstream candidate, run
 `python3 scripts/overlay.py update --ref COMMIT_OR_TAG`; it keeps the current
 snapshot and lock until the candidate passes `scripts/check.sh` and isolated
@@ -199,3 +199,13 @@ The real Handler regression checks actual outgoing payloads and rejects invalid
 values before transport. Run nested RelayKit test/vet and the isolated gateway media
 observations. Remove only when a replacement pinned snapshot preserves this field
 and these regressions pass without the patch. Original vendor bytes stay frozen.
+
+## 0014-account-removal
+
+Account status reports `credential_realm` for display and removal alongside the
+effective routing `realm` used for model selection. Chat leases
+release the original pool entry. Server and scheduler state updates check the
+live account under a membership lock so late results cannot affect a reinstalled UID.
+Run `go test -race ./internal/pool ./internal/server ./internal/scheduler ./internal/bridge`
+in the materialized core. Remove only when the snapshot provides equivalent
+identity and concurrency guarantees and the removal regressions pass without it.

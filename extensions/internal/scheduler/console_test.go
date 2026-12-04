@@ -511,3 +511,40 @@ func TestExecuteTaskRejectsUnknownAndDisabled(t *testing.T) {
 		}
 	}
 }
+
+func TestLateCheckinAfterReinstall(t *testing.T) {
+	dir := t.TempDir()
+	srv := (&fakeUpstream{resourceRemain: 500}).server()
+	defer srv.Close()
+	s, p := newTravelScheduler(t, srv)
+	defer p.Close()
+	install := func(token string) error {
+		return p.Install(&auth.Auth{UID: "one", AccessToken: token, RefreshToken: "rt", ExpiresAt: 9999999999, FilePath: filepath.Join(dir, "workbuddy-one.json")})
+	}
+	if err := install("old"); err != nil {
+		t.Fatal(err)
+	}
+	billing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/get-user-resource") {
+			if err := p.Remove(dir, "one", "cn"); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := install("new"); err != nil {
+				t.Error(err)
+				return
+			}
+			p.SetCredits("one", 42)
+		}
+		srv.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer billing.Close()
+	s.cfg.Upstream.BillingBaseCN = billing.URL
+	results, err := s.CheckinAll()
+	if err != nil || len(results) != 1 || results[0].Credits == nil || *results[0].Credits != 500 {
+		t.Fatalf("missing old checkin result: %v %v", results, err)
+	}
+	if st, ok := p.Status("one"); !ok || st.Credits != 42 {
+		t.Fatalf("replacement credits = %d, want 42", st.Credits)
+	}
+}

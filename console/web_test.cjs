@@ -605,3 +605,95 @@ test('normal manual login keeps its existing retry behavior without a desktop ke
   await fixture.get('login-form').handlers.submit({preventDefault(){},submitter:{}});
   assert.equal(fixture.get('admin-key').value,'manual-key');
 });
+
+test('account removal confirms identity, preserves failures and refreshes only after success', async () => {
+  let accept=false, success=false, calls=0;
+  const {ctx,get}=taskFixture(async (url,options)=>{
+    if(url==='/admin/session')return new Promise(()=>{});
+    if(url==='/admin/status')return {ok:true,json:async()=>({accounts:[{uid:'two'}],total:1})};
+    assert.equal(url,'/admin/accounts/remove');
+    assert.deepEqual(JSON.parse(options.body),{uid:'one',realm:'global'});
+    calls++;
+    return {ok:success,status:success?200:409,json:async()=>success?{removed:'one'}:{error:'凭据冲突'}};
+  });
+  ctx.confirm=message=>{
+    for(const label of ['昵称','one','国际版','不会注销上游账号','撤销上游授权'])assert.ok(message.includes(label));
+    return accept;
+  };
+  vm.runInContext("renderAccounts({accounts:[{uid:'one',nickname:'昵称',realm:'cn',credential_realm:'global'},{uid:'two'}],total:2})",ctx);
+  const rows=()=>get('accounts-body').children;
+  for(const row of rows()){
+    assert.equal(row.children.length,7);
+    assert.equal(row.children[0].children.some(e=>e.tagName==='BUTTON'),false);
+    assert.equal(row.children.at(-1).className,'account-action');
+  }
+  const button=()=>rows()[0].children.at(-1).children.find(e=>e.tagName==='BUTTON');
+  assert.equal(button().textContent,'移除');
+  await button().handlers.click();
+  assert.equal(calls,0);
+  accept=true;
+  await button().handlers.click();
+  assert.equal(rows().length,2);
+  assert.match(get('notice').textContent,/凭据冲突/);
+  assert.equal(button().disabled,false);
+  success=true;
+  await button().handlers.click();
+  assert.equal(calls,2);
+  assert.equal(rows().length,1);
+  assert.equal(rows()[0].children[0].textContent,'two');
+});
+
+test('a delayed status poll cannot restore a removed account row', async () => {
+  let release;
+  const {ctx,get}=taskFixture(url=>{
+    if(url==='/admin/session')return new Promise(()=>{});
+    if(!release)return new Promise(resolve=>{release=resolve;});
+    return {ok:true,json:async()=>({total:0,accounts:[]})};
+  });
+  const old=vm.runInContext('refreshStatus()',ctx);
+  await vm.runInContext('refreshStatus()',ctx);
+  release({ok:true,json:async()=>({total:1,accounts:[{uid:'one'}]})});
+  await old;
+  assert.equal(get('accounts-body').children.length,0);
+});
+
+test('only plain Enter submits the chat form once in either protocol', () => {
+  const {get}=taskFixture(()=>new Promise(()=>{}));
+  const prompt=get('prompt'), send=get('send-chat');
+  for(const protocol of ['openai','anthropic']){
+    get('chat-'+protocol).handlers.click();
+    const submissions=[];
+    get('chat-form').requestSubmit=button=>submissions.push(button);
+    function press(extra={}){
+      let prevented=false;
+      prompt.handlers.keydown({key:'Enter',target:prompt,preventDefault(){prevented=true;},...extra});
+      return prevented;
+    }
+    prompt.value='你好';
+    for(const extra of [{key:'a'},{shiftKey:true},{ctrlKey:true},{altKey:true},{metaKey:true},{isComposing:true},{keyCode:229}]){
+      assert.equal(press(extra),false);
+    }
+    assert.equal(press({repeat:true}),true);
+    send.disabled=true;
+    press();
+    send.disabled=false;
+    prompt.value=' \n ';
+    press();
+    assert.equal(submissions.length,0);
+    prompt.value='你好';
+    assert.equal(press(),true);
+    assert.deepEqual(submissions,[send]);
+  }
+});
+
+test('navigation includes logout and the footer retains attribution beside the port', () => {
+  const html=readFileSync(__dirname+'/web/index.html','utf8');
+  const nav=html.match(/<nav\b[^>]*>([\s\S]*?)<\/nav>/)[1];
+  assert.equal((nav.match(/<svg\b/g)||[]).length,6);
+  assert.match(nav,/<button\b[^>]*id="logout"/);
+  assert.doesNotMatch(html,/自托管网关|status-dot/);
+  const footer=html.match(/<footer\b[^>]*>([\s\S]*?)<\/footer>/)[1];
+  assert.match(footer,/href="https:\/\/github.com\/QuantumNous\/new-api"/);
+  assert.match(footer.replace(/<[^>]+>/g,''),/WorkBuddy2API.*Frontend design and development by New API contributors\./s);
+  assert.match(footer,/<span>7863<\/span>\s*$/);
+});
