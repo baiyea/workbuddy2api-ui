@@ -90,7 +90,30 @@ docker compose up -d
 docker compose logs console
 ```
 
-打开 `http://服务器地址:7863/`，用docker日志里的管理密钥登录。
+内网直连时，打开 `http://服务器地址:7863/`，用 console 日志里的管理密钥登录。
+
+#### 通过 Nginx 或 Cloudflare 使用 HTTPS
+
+如果浏览器通过 HTTPS 访问，代理通过 HTTP 连接 console，请在 `docker-compose.yml` 的 `services.console.environment` 中添加 `WB2A_PUBLIC_ORIGIN`，保留其他配置。
+
+```yaml
+services:
+  console:
+    environment:
+      TZ: Asia/Shanghai
+      WB2A_PUBLIC_ORIGIN: "https://wb2api.example.com"
+```
+
+将示例替换为浏览器实际访问的 HTTPS 域名。使用非默认端口时带上端口，例如 `https://wb2api.example.com:8443`。省略路径、查询参数和末尾的 `/`。设置后请从这个地址登录。
+
+首次部署仍用 `docker compose up -d`。已部署时，在原部署目录执行以下命令，重建 console 容器并查看生效的配置。若启动时指定过 `-f` 或 `-p`，请沿用相同参数。单独执行 `docker compose restart` 不会加载修改后的环境变量。
+
+```bash
+docker compose up -d --no-deps console
+docker compose exec console printenv WB2A_PUBLIC_ORIGIN
+```
+
+**网页能打开，登录却提示“请求来源无效”（403）？** console 在校验管理密钥前先检查请求来源。未配置公网地址时，它按收到的协议和 Host 比对，单独设置 `X-Forwarded-Proto` 无法解决 HTTPS 与 HTTP 的差异。打开浏览器开发者工具的「网络」面板，检查 `POST /admin/login` 的 `Origin` 请求头是否与上面命令的输出一致，并确认代理原样转发该请求头。
 
 ## 快速开始
 
