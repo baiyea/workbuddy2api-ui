@@ -882,3 +882,24 @@ test('past dates only read local history and discard out-of-order responses',asy
  assert.equal(get('day-date').value,'2020-01-02');
  assert.equal(requests.length,3);
 });
+
+test('day selector shows full live nicknames and keeps UID selection on rename',()=>{
+ const {ctx,get}=taskFixture(()=>new Promise(()=>{}));
+ ctx.users=[{uid:'0123456783dc',nickname:'测试名字🌱',credential_realm:'global'},
+            {uid:'012345672e8c',nickname:'测试名字🌱'}];
+ vm.runInContext("accounts=users;historyUIDs=['removed-1234'];renderDay()",ctx);
+ const select=get('day-account');
+ assert.equal(select.children[0].textContent,'1 · 国际版 · 测试名字🌱');
+ assert.equal(select.children[1].textContent,'2 · 国内版 · 测试名字🌱');
+ assert.match(select.children[2].textContent,/尾号 1234/);
+ select.value=ctx.users[1].uid;
+ vm.runInContext("renderAccounts({accounts:[users[0],{...users[1],nickname:'新昵称'}]})",ctx);
+ assert.equal(select.value,ctx.users[1].uid);
+ assert.match(select.children[1].textContent,/新昵称/);
+});
+
+test('task catalog remains but the duplicate executable catalog is removed',()=>{
+ const html=readFileSync(__dirname+'/web/index.html','utf8');
+ assert.doesNotMatch(html,/id="execution-scope"|WorkBuddy-Daily 可执行项目/);
+ for(const id of ['catalog-cn','catalog-intl','assigned-current','day-rounds'])assert.ok(html.includes('id="'+id+'"'));
+});

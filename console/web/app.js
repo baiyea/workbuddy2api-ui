@@ -62,7 +62,7 @@ $('login-form').addEventListener('submit', async event => {
 $('logout').addEventListener('click', async () => {$('login-error').textContent='';const pending=jsonAPI('logout', {});signedOut();try {await pending;} catch(e){$('login-error').textContent=e.message;} });
 function cell(text, small) { const td = document.createElement('td'); td.textContent = text; if (small) { const s=document.createElement('small');s.textContent=small;td.append(s); } return td; }
 function renderAccounts(data) {
- const ids=list=>JSON.stringify(list.map(a=>[a.uid,a.credential_realm]));
+ const ids=list=>JSON.stringify(list.map(a=>[a.uid,a.credential_realm,a.nickname]));
  const previous=ids(accounts);
  accounts = data.accounts || [];
  if(taskPageVisible()&&ids(accounts)!==previous)renderDay();
@@ -276,21 +276,6 @@ function taskNode(tag,text,className){
  if(className)el.className=className;
  return el;
 }
-function renderExecutionScope(){
- const panel=$('execution-scope');
- for(const [region,name] of [['cn','国内版'],['intl','国际版']]){
-  for(const group of document.querySelectorAll('#catalog-'+region+' .catalog-group:not([data-manual])')){
-   const items=group.querySelectorAll('li:not([data-manual])');
-   const section=taskNode('div',null,'catalog-group');
-   const mode=group.hasAttribute('data-claim-only')?'（只查进度、领取达标奖励）':'';
-   section.append(taskNode('h3',name+' · '+group.querySelector('h3').textContent+mode));
-   const list=taskNode('ul');
-   for(const item of items)list.append(taskNode('li',item.textContent));
-   section.append(list);panel.append(section);
-  }
- }
-}
-renderExecutionScope();
 const stepStates={called:'已调用',confirmed:'上游已确认',read:'仅查询',claimed:'已领取',
  skipped:'已跳过',error:'执行异常'};
 function renderSteps(block,account,open){
@@ -445,7 +430,8 @@ function daySelector(){
  for(const uid of ids){
   const account=current.get(uid);
   const region=account?(account.credential_realm==='global'?'国际版':'国内版'):'记录账号';
-  const label=region+' · '+(uid.length>8?'尾号 '+uid.slice(-4):uid);
+  const name=account?.nickname?.trim()||(uid.length>8?'尾号 '+uid.slice(-4):uid);
+  const label=region+' · '+name;
   const opt=taskNode('option',(ids.size>1?(++index)+' · ':'')+label);
   opt.value=uid;opt.title=uid;select.append(opt);
  }
