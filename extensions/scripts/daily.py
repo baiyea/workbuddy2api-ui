@@ -21,6 +21,11 @@ def number(value):
     return None
 
 
+def delayed_credit(row):
+    return (row.get("credit_delayed") or row.get("creditDelayed")
+            or any("待入账" in str(row.get(k)) for k in ("msg", "message")))
+
+
 class Credits(dict):
     """Only called from native confirmation branches, once per receipt key."""
     def record(self, key, http, payload, value):
@@ -31,10 +36,10 @@ class Credits(dict):
         pending = [payload]
         while pending:
             row = pending.pop()
-            if any(row.get(k) for k in ("already_claimed", "alreadyClaimed", "credit_delayed", "creditDelayed")):
+            if delayed_credit(row) or row.get("already_claimed") or row.get("alreadyClaimed"):
                 return
-            message = str(row.get("msg") or row.get("message") or "").lower()
-            if any(marker in message for marker in ("already", "已签", "已领", "已兑换", "待入账")):
+            message = " ".join(str(row.get(k) or "") for k in ("msg", "message")).lower()
+            if any(marker in message for marker in ("already", "已签", "已领", "已兑换")):
                 return
             pending.extend(row[k] for k in ("data", "result", "resp", "response")
                            if isinstance(row.get(k), dict))
@@ -79,6 +84,18 @@ class TaskRows:
             return
         self.steps.append(dict(name=name.strip(), status=status))
 
+    @staticmethod
+    def update(row, status, current, target, reward):
+        # Partial or lagging readbacks must not erase confirmed fields.
+        if row["status"] == "claimed" and status not in ("claimed", "unknown"):
+            return
+        if status != "unknown":
+            row["status"] = status
+        for key, value in (("current", current), ("target", target), ("reward", reward)):
+            value = number(value)
+            if value is not None:
+                row[key] = value
+
     def growth(self, rows):
         for raw in rows:
             if not isinstance(raw, dict):
@@ -101,15 +118,11 @@ class TaskRows:
                 status = "accepted"
             elif status not in ("completed", "accepted", "available", "not_accepted", "locked", "pending"):
                 status = "unknown"
-            # Some endpoints lag behind a confirmed claim for the same task.
-            if row["status"] == "claimed" and status != "claimed":
-                continue
-            row["status"] = status
-            if self.snapshot and status == "claimed" and observed_credit(raw) is not None:
-                row["reward"] = observed_credit(raw)
             progress = raw.get("progress")
-            if isinstance(progress, dict):
-                row.update(current=number(progress.get("current")), target=number(progress.get("target")))
+            if not isinstance(progress, dict):
+                progress = {}
+            self.update(row, status, progress.get("current"), progress.get("target"),
+                        observed_credit(raw) if self.snapshot and status == "claimed" else None)
 
     def campaign(self, camp, task, progress, specs):
         code = task.get("task_code")
@@ -122,11 +135,10 @@ class TaskRows:
         label = next((t["label"] for t in spec.get("tasks", []) if t["task"] == code), fallback)
         row = self.item(f"campaign:{camp}:{code}", spec.get("label", camp) + " · " + label)
         if row is not None:
-            if self.snapshot and progress.get("claimed_at"):
-                row["reward"] = observed_credit(progress)
-            row.update(status="claimed" if progress.get("claimed_at") else
-                       "completed" if progress.get("completed_at") else "unknown",
-                       current=number(progress.get("progress")), target=number(task.get("target_count")))
+            status = ("claimed" if progress.get("claimed_at") else
+                      "completed" if progress.get("completed_at") else "unknown")
+            self.update(row, status, progress.get("progress"), task.get("target_count"),
+                        observed_credit(progress) if self.snapshot and status == "claimed" else None)
 
     def finish(self, receipts, signed):
         if signed:
@@ -158,7 +170,7 @@ def expired(status, payload):
 
 def observed_credit(raw, field="credit_granted"):
     # A listed reward or a claim flag does not prove the credited amount.
-    if raw.get("credit_delayed") or raw.get("creditDelayed"):
+    if delayed_credit(raw):
         return None
     return number(raw.get(field))
 

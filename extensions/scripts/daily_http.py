@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from requests import Session as RequestsSession, utils
+from daily import delayed_credit
 
 MARKET = ("https://acc-1258344699.cos.accelerate.myqcloud.com"
           "/workbuddy/expert-marketplace/expert_center.json")
@@ -50,7 +51,8 @@ class Session(RequestsSession):
             payload = response.json()
             data = payload.get("data")
             if (response.status_code != 200 or str(payload.get("code")) not in ("0", "200")
-                    or not isinstance(data, dict) or (task_read and not isinstance(data.get("tasks"), list))):
+                    or delayed_credit(payload) or not isinstance(data, dict)
+                    or (task_read and (delayed_credit(data) or not isinstance(data.get("tasks"), list)))):
                 raise ValueError("unconfirmed task query")
             return response
         except Exception:

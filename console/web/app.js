@@ -396,10 +396,9 @@ function accountDay(uid,date,runs,snap){
    const row=rows.get(id)||{id};
    if(item.name)row.name=item.name;
    if(Object.hasOwn(assignedStates,item.status))row.status=item.status;
-   if(item.current!=null||item.target!=null||item.streak_days!=null){
-    row.current=item.current;row.target=item.target;row.streak_days=item.streak_days;
+   for(const field of ['current','target','streak_days','reward']){
+    if(item[field]!=null)row[field]=item[field];
    }
-   if(item.reward!=null)row.reward=item.reward;
    rows.set(id,row);
   }
  }

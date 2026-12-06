@@ -484,8 +484,26 @@ login_json="$(curl --noproxy '*' -fsS -c "$cookie_file" -H "Origin: http://127.0
 curl --noproxy '*' -fsS -b "$cookie_file" "http://127.0.0.1:$legacy_port/admin/task-runs/$run_id" | python3 -c '
 import json,sys
 run=json.load(sys.stdin)
-assert run["id"] == sys.argv[1] and run["status"] == "success" and run["finished_at"] is not None
-' "$run_id"
+assert run == json.loads(sys.argv[1]) and run["finished_at"] is not None
+' "$run_json"
+run_day="$(python3 -c '
+from datetime import datetime, timedelta, timezone
+import json,sys
+start=datetime.fromisoformat(json.loads(sys.argv[1])["started_at"].replace("Z","+00:00"))
+print(start.astimezone(timezone(timedelta(hours=8))).date())
+' "$run_json")"
+curl --noproxy '*' -fsS -b "$cookie_file" "http://127.0.0.1:$legacy_port/admin/tasks/snapshot" | python3 -c '
+import json,sys
+a,=json.load(sys.stdin)["accounts"]
+assert a["uid"]=="mock" and a["tasks"] and not a.get("steps") and a["reward"] is None
+'
+curl --noproxy '*' -fsS -b "$cookie_file" "http://127.0.0.1:$legacy_port/admin/tasks/day?date=$run_day" | python3 -c '
+import json,sys
+day=json.load(sys.stdin)
+assert day["date"]==sys.argv[2] and "mock" in day["uids"]
+run,=[r for r in day["items"] if r["task_id"]=="workbuddy_daily"]
+assert run==dict(json.loads(sys.argv[1]), log="")
+' "$run_json" "$run_day"
 curl --noproxy '*' -fsS -b "$cookie_file" "http://127.0.0.1:$legacy_port/admin/tasks" | python3 -c '
 import json,sys
 task,=json.load(sys.stdin)["items"]

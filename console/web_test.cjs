@@ -852,12 +852,14 @@ test('day view keeps Beijing dates, independent task identifiers, accounts and r
  const run=(id,started_at,tasks)=>({id,task_id:'workbuddy_daily',started_at,accounts:[{uid:'A',tasks,reward:500},{uid:'B',tasks:[{id:'other'}]}]});
  const first=run('1','2026-12-05T16:00:00Z',[{id:'x',current:0,target:3,reward:0,status:'accepted'}]);
  ctx.runs=[run('before','2026-12-05T15:59:00Z',[{id:'past'}]),first,first,run('2','2026-12-06T02:00:00Z',[{id:'x',status:'completed',current:3,target:3,reward:100},{id:'y',reward:0}])];
- ctx.snap={observed_at:'2026-12-06T03:00:00Z',accounts:[{uid:'A',tasks:[{id:'x',reward:100},{id:'z',status:'claimed'}]}]};
+ ctx.snap={observed_at:'2026-12-06T03:00:00Z',accounts:[{uid:'A',tasks:[{id:'x',target:4,current:null,reward:100},{id:'z',status:'claimed'}]}]};
  const view=vm.runInContext("accountDay('A','2026-12-06',runs,snap)",ctx);
  assert.equal(view.events.length,3);
  assert.equal(view.rows.size,3);
  assert.equal(view.rows.get('x').status,'completed');
  assert.equal(view.rows.get('x').current,3);
+ assert.equal(view.rows.get('x').target,4);
+ assert.equal(view.events[2].tasks.get('x').current,null);
  assert.equal(view.rows.get('x').reward,100);
  assert.equal(view.rows.get('y').reward,0);
  assert.equal(view.rows.get('z').reward,undefined);

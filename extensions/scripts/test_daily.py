@@ -113,9 +113,41 @@ class DailyTest(unittest.TestCase):
                                 or req.method=="POST" and req.url.endswith("/checkin-activity-status"))
         from daily_http import Session
         with patch.object(Session,"inspect_only",True), patch.object(requests.Session,"send") as send:
-            with self.assertRaises(ValueError):
-                Session().post("https://www.workbuddy.cn/v2/billing/meter/daily-checkin", json={})
+            for path in ("/v2/billing/meter/daily-checkin", "/activity/growth/tasks/first_chat/claim",
+                         "/activity/growth/tasks/first_chat/accept"):
+                with self.assertRaises(ValueError):
+                    Session().post("https://www.workbuddy.cn" + path, json={})
             send.assert_not_called()
+
+    def test_partial_readback_preserves_confirmed_fields(self):
+        from daily import TaskRows
+        rows = TaskRows({}, "secret", snapshot=True)
+        rows.growth([dict(code="x", status="accepted", progress=dict(current=1, target=3)),
+                     dict(code="x", progress=dict(current=0))])
+        rows.campaign("event", dict(task_code="x", target_count=3),
+                      dict(claimed_at="today", credit_granted=0, progress=3), [])
+        rows.campaign("event", dict(task_code="x"), dict(claimed_at="today"), [])
+        x, y = rows.finish({}, False)
+        self.assertEqual((x["status"], x["current"], x["target"]), ("accepted", 0, 3))
+        self.assertEqual((y["reward"], y["current"], y["target"]), (0, 3, 3))
+
+    def test_pending_message_never_proves_credit(self):
+        from daily import Credits, observed_credit
+        data = dict(credit_granted=20, msg="成功", message="积分待入账")
+        self.assertIsNone(observed_credit(data))
+        receipts = Credits()
+        receipts.record("sign", 200, dict(code=0, data=data), 20)
+        self.assertFalse(receipts)
+
+        def delayed(session, req, **kw):
+            if req.url.endswith("/checkin-activity-status"):
+                r = response(dict(today_checked_in=True, today_credit=20))
+                r._content = json.dumps(dict(r.json(), msg="积分待入账")).encode()
+                return r
+            return gateway(session, req, **kw)
+        for realm in ("cn", "global"):
+            results, _ = self.run_daily("inspect-" + realm, delayed)
+            self.assertTrue(all(t["reward"] is None for t in results[0]["tasks"]))
 
     def test_campaign_and_distinct_travel_receipts(self):
         from daily import Credits, TaskRows
