@@ -30,18 +30,27 @@ def require_unused_tags(root, images):
             raise RuntimeError(f"cannot verify unused tag {image}: {result.stderr.strip()}")
 
 
-def release(root, version=None):
-    version = str(int(time.time())) if version is None else version
+def update_compose(original, version, *, require_newer=False):
     if not re.fullmatch(r"[1-9][0-9]{9}", version):
         raise ValueError("timestamp must be 10 digits (Unix seconds)")
-    compose = root / "docker-compose.yml"
-    original = compose.read_text()
     updated = original
     for name in ("core", "webui"):
-        pattern = rf"({re.escape(REPOSITORY)}:wb2api-{name}-)[1-9][0-9]{{9}}(?=[\s\"']|$)"
-        updated, count = re.subn(pattern, lambda match: match[1] + version, updated)
-        if count != 1:
+        pattern = rf"(?m)^[ \t]*image:[ \t]*[\"']?{re.escape(REPOSITORY)}:wb2api-{name}-([1-9][0-9]{{9}})(?=[\s\"']|$)"
+        matches = list(re.finditer(pattern, updated))
+        if len(matches) != 1:
             raise RuntimeError(f"Compose must contain exactly one fixed {name} image reference")
+        match = matches[0]
+        if require_newer and version <= match[1]:
+            raise ValueError(f"Refusing to replace {name} tag {match[1]} with {version}")
+        updated = updated[:match.start(1)] + version + updated[match.end(1):]
+    return updated
+
+
+def release(root, version=None):
+    version = str(int(time.time())) if version is None else version
+    compose = root / "docker-compose.yml"
+    original = compose.read_text()
+    updated = update_compose(original, version)
     revision = run(["git", "rev-parse", "HEAD"], root, True)
     if run(["git", "status", "--porcelain", "--", *UPDATE_PATHS], root, True):
         raise RuntimeError("commit source/build inputs before publishing")
