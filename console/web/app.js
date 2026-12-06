@@ -33,7 +33,7 @@ function signedOut() {
  sessionGeneration++;
  csrf = ''; activeRequest?.abort(); clearTimeout(flowTimer); flowID = undefined; history = []; conversation = newConversation(); stopTaskReads(); taskIntents.clear(); taskState={items:[],active_run:null,latest_runs:[]};taskHistory=[];taskBefore=null;taskStarting=false;taskSaving=false;taskRenderKey=undefined;
  accounts=[];dayHistory=snapshot=dayKey=null;historyUIDs=[];$('day-account').replaceChildren();$('day-date').value='';$('day-rounds').replaceChildren();$('all-records').open=false;
- $('assigned-current').replaceChildren();$('snapshot-status').textContent='点击“刷新任务”查询当前状态。';$('latest-record').hidden=true;
+ $('assigned-current').replaceChildren();$('snapshot-status').textContent='点击“查询”查看任务状态。';$('latest-record').hidden=true;
  $('messages').replaceChildren();$('task-list').hidden=true;$('task-history-body').replaceChildren();$('task-detail').hidden=true;$('assigned-latest').replaceChildren();$('assigned-detail').replaceChildren();$('task-accounts').textContent='';$('task-log').textContent=''; $('api-key').value = ''; $('api-key').type = 'password'; $('admin-key').value = ''; $('console-view').hidden = true; $('login-view').hidden = false;
  protocol='openai';$('prompt').value='';$('max-tokens').value='1024';$('usage').textContent='用量将在上游返回后显示';renderAccess();
 }
@@ -446,11 +446,11 @@ function renderDay(){
  const live=date===today?snapshot:null;
  const {events,rows}=accountDay(uid,date,dayHistory?.date===date?dayHistory.items:[],live);
  const query=events.find(e=>!e.run),rounds=events.filter(e=>e.run);
- for(const id of ['task-refresh','snapshot-refresh'])$(id).textContent=date===today?'↻ 刷新任务':'↻ 刷新记录';
+ $('task-refresh').textContent=date===today?'↻ 刷新任务':'↻ 刷新记录';
  if(!snapshotController){
   $('snapshot-status').textContent=date!==today?'历史日期只读取保存的执行记录。':
    (query?'查询时间 '+formatTaskTime(query.at)+(query.account.tasks_partial||!query.tasks.size?' · 部分结果未确认':'')+'。':'')+
-   '刷新只查询当前可用账号，不启用任务，不生成执行记录。';
+   '查询只读取可用账号的任务状态，不执行任务或领取奖励。';
  }
  const target=$('assigned-current'),key=JSON.stringify([date,uid]);
  const expanded=new Set(key===dayKey?Array.from(target.querySelectorAll?.('details[open]')||[],d=>d.dataset.id):[]);
@@ -459,7 +459,7 @@ function renderDay(){
  const progress=latest?' · '+(accounts.find(a=>a.uid===uid)?.credential_realm==='global'?'等级任务':'成长任务')+' '+(latest.account.done??'未确认')+' / '+latest.account.total:'';
  $('day-count').textContent=rows.size+' 项任务 · '+rounds.length+' 轮执行'+progress;
  if(!rows.size){
-  target.append(taskNode('p',!uid?'暂无账号，请先添加账号。':events.length?'任务清单未确认。':date===today?'暂无任务明细，可点击“刷新任务”查询。':'该账号当天没有保留的任务明细。','empty'));
+  target.append(taskNode('p',!uid?'暂无账号，请先添加账号。':events.length?'任务清单未确认。':date===today?'暂无任务明细，请点击“查询”。':'该账号当天没有保留的任务明细。','empty'));
  }else{
   const head=taskNode('div',null,'day-grid day-head');
   for(const name of ['任务','状态','进度','确认到账'])head.append(taskNode('span',name));
@@ -516,8 +516,6 @@ function changeDay(date){
 }
 $('day-account').addEventListener('change',renderDay);
 $('day-date').addEventListener('change',()=>changeDay($('day-date').value));
-$('day-today').addEventListener('click',()=>changeDay(beijingDay()));
-$('day-yesterday').addEventListener('click',()=>changeDay(beijingDay(Date.now()-86400000)));
 let snapshotController;
 function setSnapshotBusy(busy){
  $('task-refresh').disabled=busy;
@@ -528,11 +526,14 @@ function cancelSnapshot(){
  if(!snapshotController)return;
  snapshotController.abort();snapshotController=undefined;
  setSnapshotBusy(false);
- $('snapshot-status').textContent='查询已取消，请重新刷新。';
+ $('snapshot-status').textContent='查询已取消，请重新查询。';
 }
 async function refreshTasks(){
  if(snapshotController||!taskPageVisible())return;
- if(selectedDay()!==beijingDay())return loadDay();
+ const date=selectedDay();
+ if(date!==beijingDay())return loadDay();
+ if($('day-date').max&&$('day-date').max!==date)renderDay();
+ $('day-date').value=date;$('day-date').max=date;
  const controller=snapshotController=new AbortController();
  const status=$('snapshot-status');
  setSnapshotBusy(true);
@@ -544,7 +545,7 @@ async function refreshTasks(){
   const data=await jsonAPI('tasks/snapshot',undefined,controller.signal);
   if(snapshotController!==controller||!taskPageVisible())return;
   if(!Array.isArray(data.accounts))throw new Error('未收到账号清单');
-  if(!data.observed_at||beijingDay(data.observed_at)!==selectedDay())throw new Error('查询日期不匹配，请重新刷新');
+  if(!data.observed_at||beijingDay(data.observed_at)!==date||date!==selectedDay())throw new Error('查询日期不匹配，请重新查询');
   snapshot=data;
   snapshotController=undefined;setSnapshotBusy(false);
   loadDay();

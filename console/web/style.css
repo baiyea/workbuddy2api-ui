@@ -90,7 +90,7 @@ table.assigned-table{width:100%;min-width:0;table-layout:fixed;font-variant-nume
 .day-tools label{display:grid;gap:6px;color:#526864;font-size:13px;min-width:0}
 .day-tools label:first-child{flex:1 1 190px}
 .day-tools input,.day-tools select,.day-tools button{width:100%;min-width:0;height:40px;font-size:14px;padding:0 12px}
-.day-tools button{width:auto}.day-tools div{display:flex;gap:4px}
+.day-tools button{width:auto;min-width:72px}
 #day-status:empty{display:none}#snapshot-refresh{background:var(--accent);color:white}
 .day-count{margin:20px 0 6px;font-size:16px;font-weight:650}
 .day-grid{display:grid;grid-template-columns:minmax(0,2.2fr) repeat(3,minmax(0,1fr));align-items:center;gap:12px;padding:13px 16px;font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}

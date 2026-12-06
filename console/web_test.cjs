@@ -903,3 +903,27 @@ test('task catalog remains but the duplicate executable catalog is removed',()=>
  assert.doesNotMatch(html,/id="execution-scope"|WorkBuddy-Daily 可执行项目/);
  for(const id of ['catalog-cn','catalog-intl','assigned-current','day-rounds'])assert.ok(html.includes('id="'+id+'"'));
 });
+
+test('filter offers one query action and defaults to the current Beijing day across midnight',async()=>{
+ const html=readFileSync(__dirname+'/web/index.html','utf8');
+ assert.ok(!/id="day-(today|yesterday)"/.test(html));
+ assert.ok(/id="snapshot-refresh"[^>]*>查询<\/button>/.test(html));
+ const urls=[];
+ const {ctx,get}=taskFixture(async url=>{
+  if(url==='/admin/session')return new Promise(()=>{});
+  urls.push(url);
+  const data=url.endsWith('snapshot')?{observed_at:'2026-12-06T16:00:01Z',accounts:[]}:
+    {date:url.split('=')[1],items:[]};
+  return {ok:true,json:async()=>data};
+ });
+ get('snapshot-refresh').textContent='查询';
+ vm.runInContext("Date.now=()=>Date.parse('2026-12-06T15:59:59Z');renderDay()",ctx);
+ assert.equal(get('day-date').value,'2026-12-06');
+ vm.runInContext("Date.now=()=>Date.parse('2026-12-06T16:00:00Z')",ctx);
+ await get('snapshot-refresh').handlers.click();
+ assert.equal(get('day-date').value,'2026-12-07');
+ assert.ok(urls.includes('/admin/tasks/day?date=2026-12-07'));
+ assert.equal(get('snapshot-refresh').textContent,'查询');
+ await vm.runInContext("changeDay('2026-12-06')",ctx);
+ assert.equal(get('snapshot-refresh').textContent,'查询');
+});
