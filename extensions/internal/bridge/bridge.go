@@ -71,6 +71,7 @@ func New(ctx context.Context, cfg Config) http.Handler {
 	h.mux.HandleFunc("POST /internal/v1/oauth/{id}/region", h.withOwner(h.completeRegion))
 	h.mux.HandleFunc("DELETE /internal/v1/owners/{owner}/flows", h.withOwner(h.cancelOwner))
 	h.mux.HandleFunc("GET /internal/v1/tasks", h.listTasks)
+	h.mux.HandleFunc("GET /internal/v1/tasks/snapshot", h.snapshotTasks)
 	h.mux.HandleFunc("POST /internal/v1/tasks/"+scheduler.DailyID+"/enabled", h.setDailyEnabled)
 	h.mux.HandleFunc("POST /internal/v1/tasks/{id}/runs", h.startTask)
 	h.mux.HandleFunc("GET /internal/v1/task-runs", h.listTaskRuns)
@@ -213,6 +214,23 @@ func (h *handler) taskUnavailable(w http.ResponseWriter, ready bool) bool {
 		return true
 	}
 	return false
+}
+
+func (h *handler) snapshotTasks(w http.ResponseWriter, r *http.Request) {
+	if h.taskUnavailable(w, h.cfg.Scheduler != nil) {
+		return
+	}
+	if len(r.URL.RawQuery) != 0 {
+		bridgeError(w, 400, "查询不接受参数")
+		return
+	}
+	result, err := h.cfg.Scheduler.SnapshotDaily(r.Context())
+	if err != nil && len(result.Accounts) == 0 {
+		bridgeError(w, 503, "账号任务查询暂不可用，请稍后重试")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"accounts": result.Accounts, "observed_at": time.Now().UTC(), "partial": err != nil})
 }
 
 func (h *handler) listTasks(w http.ResponseWriter, r *http.Request) {

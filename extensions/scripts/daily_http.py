@@ -12,6 +12,8 @@ class Session(RequestsSession):
     hosts = ("www.workbuddy.cn", "www.codebuddy.cn", "copilot.tencent.com", "open.workbuddy.cn")
     market = MARKET
     sandbox = None
+    inspect_only = False
+    read_failed = False
 
     def __init__(self):
         super().__init__()
@@ -32,7 +34,28 @@ class Session(RequestsSession):
             if not public and not delegated:
                 raise ValueError("untrusted destination")
         kwargs.update(verify=True, allow_redirects=False)
-        return super().send(request, **kwargs)
+        if not self.inspect_only:
+            return super().send(request, **kwargs)
+        # Fail closed even if a future upstream reader starts issuing actions.
+        task_read = request.method == "GET" and not request.body and url.path in (
+            "/activity/growth/tasks", "/v2/activity/growth/tasks", "/portal/activity/tasks")
+        sign_read = (request.method == "POST" and request.body in (b"{}", "{}")
+                     and url.path in ("/v2/billing/meter/checkin-activity-status",
+                                      "/billing/meter/checkin-activity-status"))
+        if url.hostname not in self.hosts or not (task_read or sign_read):
+            raise ValueError("not a task query")
+        kwargs["timeout"] = 8
+        try:
+            response = super().send(request, **kwargs)
+            payload = response.json()
+            data = payload.get("data")
+            if (response.status_code != 200 or str(payload.get("code")) not in ("0", "200")
+                    or not isinstance(data, dict) or (task_read and not isinstance(data.get("tasks"), list))):
+                raise ValueError("unconfirmed task query")
+            return response
+        except Exception:
+            Session.read_failed = True
+            raise
 
 
 class InternationalSession(Session):

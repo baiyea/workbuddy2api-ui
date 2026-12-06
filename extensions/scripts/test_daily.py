@@ -84,6 +84,39 @@ class DailyTest(unittest.TestCase):
             self.assertNotIn("refresh", req.url)
         return [json.loads(s) for s in out.getvalue().splitlines()], [r for r, _, _ in calls]
 
+    def test_inspect_reads_only_actual_rows_and_granted_credit(self):
+        def handler(session, req, **kw):
+            if req.headers.get("Authorization") == "Bearer invalid":
+                return response({},401,401)
+            if req.url.endswith("/checkin-activity-status"):
+                return response({"today_checked_in":True,"today_credit":100,"streak_days":68})
+            if req.url.endswith("/growth/tasks"):
+                return response({"tasks":[{"code":"first_chat","status":"claimed","reward_credit":999},
+                    {"code":"extra","status":"claimed","credit_granted":0},
+                    {"code":"later","status":"claimed","credit_granted":4,"credit_delayed":True}]})
+            return response({"tasks":[{"task_code":"invite","target_count":1,"reward_credit":100}]})
+        for realm in ("cn","global"):
+            results,calls=self.run_daily("inspect-"+realm,handler,[
+                {"uid":"bad","token":"invalid"}, {"uid":"ok","token":"private-token"}])
+            self.assertFalse(results[0].get("tasks"))
+            self.assertTrue(results[0]["tasks_partial"])
+            self.assertFalse(results[1].get("steps"))
+            rows={t["id"]:t for t in results[1]["tasks"]}
+            self.assertEqual(rows["sign"]["reward"],100)
+            self.assertEqual(rows["sign"]["streak_days"],68)
+            self.assertIsNone(rows["growth:first_chat"]["reward"])
+            self.assertEqual(rows["growth:extra"]["reward"],0)
+            self.assertIsNone(rows["growth:later"]["reward"])
+            self.assertEqual(len(rows),6 if realm=="cn" else 4)
+            for req in calls:
+                self.assertTrue(req.method=="GET" and urlsplit(req.url).path.endswith("/tasks")
+                                or req.method=="POST" and req.url.endswith("/checkin-activity-status"))
+        from daily_http import Session
+        with patch.object(Session,"inspect_only",True), patch.object(requests.Session,"send") as send:
+            with self.assertRaises(ValueError):
+                Session().post("https://www.workbuddy.cn/v2/billing/meter/daily-checkin", json={})
+            send.assert_not_called()
+
     def test_campaign_and_distinct_travel_receipts(self):
         from daily import Credits, TaskRows
         rows = TaskRows({}, "secret")

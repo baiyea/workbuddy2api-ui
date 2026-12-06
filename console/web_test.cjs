@@ -808,3 +808,38 @@ test('points catalog, execution list and history stay separate when inspecting a
   assert.match(text(get('assigned-detail')),/user2.*执行过程未确认/);
   assert.doesNotMatch(text(get('assigned-latest')),/user2|已完成/);
 });
+
+test('explicit refresh queries current accounts while disabled and poll cannot replace them',async()=>{
+ const urls=[];
+ const {ctx,get}=taskFixture(async(url,options)=>{
+   if(url==='/admin/session')return new Promise(()=>{});
+   urls.push(url);
+   assert.equal(options.method||'GET','GET');
+   const data=url.endsWith('snapshot')?{accounts:[{uid:'one',tasks:[{id:'sign',name:'签到',status:'completed',streak_days:68,reward:100}]},{uid:'two',tasks:[{id:'x',name:'资料库',current:0,target:1}]}]}:{items:[{id:'workbuddy_daily',enabled:false}],latest_runs:[]};
+   return {ok:true,status:200,json:async()=>data};
+ });
+ await vm.runInContext("taskState.items[0].enabled=false;refreshTasks()",ctx);
+ await vm.runInContext("loadTaskState(false)",ctx);
+ const text=e=>[e.textContent,...e.children.map(text)].join(' ');
+ const out=text(get('assigned-current'));
+ assert.match(out,/one.*签到.*68.*100 积分.*two.*资料库.*未确认.*0 \/ 1.*未确认/);
+ assert.doesNotMatch(out,/本轮/);
+ assert.equal(urls.filter(x=>x.endsWith('snapshot')).length,1);
+ assert.equal(get('task-run').disabled,true);
+});
+
+test('cancelling a snapshot discards late results and duplicate clicks do not issue a second query',async()=>{
+ let finish,signal,calls=0;
+ const {ctx,get}=taskFixture((url,options)=>{
+   if(!url.endsWith('snapshot'))return new Promise(()=>{});
+   calls++;signal=options.signal;return new Promise(r=>finish=r);
+ });
+ const pending=vm.runInContext("refreshTasks()",ctx);
+ await vm.runInContext("refreshTasks();stopTaskReads()",ctx);
+ assert.equal(calls,1);
+ assert.equal(signal.aborted,true);
+ finish({ok:true,status:200,json:async()=>({accounts:[{uid:'late'}]})});
+ await pending;
+ assert.equal(get('assigned-current').children.length,0);
+ assert.equal(get('task-refresh').disabled,false);
+});

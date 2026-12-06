@@ -437,6 +437,19 @@ assert task["times"]==["07:17","12:17","23:37"] and task["next_at"] is None
 # Install the offline transport only in this isolated data volume.
 compose_for "$legacy_project" "$legacy_port" exec -T core sh -ec 'cat > /app/data/test_daily.py' < "$repo_root/extensions/scripts/test_daily.py"
 compose_for "$legacy_project" "$legacy_port" exec -T core sh -ec 'tr -d "\r" > /app/data/mock_daily.py; chmod 755 /app/data/mock_daily.py' < "$repo_root/deploy/mock_daily.py"
+curl --noproxy '*' -fsS -b "$cookie_file" "http://127.0.0.1:$legacy_port/admin/tasks/snapshot" | python3 -c '
+import json,sys
+a=json.load(sys.stdin)["accounts"][0]
+assert not a.get("steps") and a["reward"] is None
+assert any(t["id"]=="growth:first_chat" and t["status"]=="claimed" and t["reward"] is None for t in a["tasks"])
+'
+curl --noproxy '*' -fsS -b "$cookie_file" "http://127.0.0.1:$legacy_port/admin/tasks" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+assert not d["items"][0]["enabled"] and not d["active_run"]
+assert all(r["task_id"]!="workbuddy_daily" for r in d["latest_runs"])
+'
+
 curl --noproxy '*' -fsS -b "$cookie_file" -H "Origin: http://127.0.0.1:$legacy_port" \
   -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' --data '{"enabled":true}' \
   "http://127.0.0.1:$legacy_port/admin/tasks/workbuddy_daily/enabled" | python3 -c 'import sys,json;assert json.load(sys.stdin)["enabled"] is True'

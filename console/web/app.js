@@ -32,6 +32,7 @@ function signedOut() {
  desktopPrefilled = false;
  sessionGeneration++;
  csrf = ''; activeRequest?.abort(); clearTimeout(flowTimer); flowID = undefined; history = []; conversation = newConversation(); stopTaskReads(); taskIntents.clear(); taskState={items:[],active_run:null,latest_runs:[]};taskHistory=[];taskBefore=null;taskStarting=false;taskSaving=false;taskRenderKey=undefined;
+ $('assigned-current').replaceChildren();$('snapshot-status').textContent='点击“刷新任务”查询当前状态。';$('latest-record').hidden=true;
  $('messages').replaceChildren();$('task-list').hidden=true;$('task-history-body').replaceChildren();$('task-detail').hidden=true;$('assigned-latest').replaceChildren();$('assigned-detail').replaceChildren();$('task-accounts').textContent='';$('task-log').textContent=''; $('api-key').value = ''; $('api-key').type = 'password'; $('admin-key').value = ''; $('console-view').hidden = true; $('login-view').hidden = false;
  protocol='openai';$('prompt').value='';$('max-tokens').value='1024';$('usage').textContent='用量将在上游返回后显示';renderAccess();
 }
@@ -136,7 +137,7 @@ function createTaskRequestID(){
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
 }
 function cancelTaskDetail(hide=false){detailGeneration++;detailController?.abort();detailController=undefined;if(hide){selectedTaskRun=undefined;$('task-detail').hidden=true;}}
-function stopTaskReads(hideDetail=false){clearTimeout(taskPollTimer);taskPollTimer=undefined;stateGeneration++;historyGeneration++;historyLoading=false;for(const controller of taskReads)controller.abort();taskReads.clear();cancelTaskDetail(hideDetail);}
+function stopTaskReads(hideDetail=false){cancelSnapshot();clearTimeout(taskPollTimer);taskPollTimer=undefined;stateGeneration++;historyGeneration++;historyLoading=false;for(const controller of taskReads)controller.abort();taskReads.clear();cancelTaskDetail(hideDetail);}
 async function taskJSON(path){
  const controller=new AbortController();taskReads.add(controller);
  try{return await jsonAPI(path,undefined,controller.signal);}finally{taskReads.delete(controller);}
@@ -187,6 +188,7 @@ function renderTasks(){
  if(key===taskRenderKey)return;
  taskRenderKey=key;
  $('execution-round').textContent=latest?`最近一轮 · ${formatTaskTime(latest.started_at)} · ${taskSource(latest)}`:'最近一轮';
+ $('latest-record').hidden=!latest;
  renderAssigned($('assigned-latest'),latest);
  $('task-list').hidden=!task;
  if(!task)return;
@@ -302,7 +304,7 @@ function renderSteps(block,account,open){
  }
  details.append(list);block.append(details);
 }
-function renderAssigned(target,run){
+function renderAssigned(target,run,current=false){
  const expanded=new Set();
  if(target.dataset?.run===run?.id){
   for(const el of target.querySelectorAll?.('.execution-steps[open]')||[])expanded.add(el.dataset.uid);
@@ -311,33 +313,37 @@ function renderAssigned(target,run){
  const accounts=run?.accounts||[];
  target.replaceChildren();
  if(!accounts.length){
-  const text=!run?'暂无执行记录，账号任务清单未确认。':run.status==='running'?'等待上游返回账号任务…':'本轮未返回账号任务清单。';
+  const text=current?'暂无已授权账号，请先在账号管理中添加账号。':!run?'暂无执行记录，账号任务清单未确认。':run.status==='running'?'等待上游返回账号任务…':'本轮未返回账号任务清单。';
   target.append(taskNode('p',text,'task-note small'));
  }
  for(const account of accounts){
   const block=taskNode('section',null,'assigned-group');
-  const heading=taskNode('h3',account.uid);
-  heading.append(taskNode('span','本轮已确认到账 '+(account.reward==null?'未确认':account.reward+' 积分'),'assigned-total'));
+  const uid=current&&account.uid.length>8?'账号 · 尾号 '+account.uid.slice(-4):account.uid;
+  const heading=taskNode('h3',uid);
+  if(current)heading.title=account.uid;
+  if(current&&account.total!=null)heading.append(taskNode('span',`桌面成长任务 ${account.done??'未确认'} / ${account.total} 已领取`,'assigned-total'));
+  if(!current)heading.append(taskNode('span','本轮已确认到账 '+(account.reward==null?'未确认':account.reward+' 积分'),'assigned-total'));
   block.append(heading);
-  renderSteps(block,account,expanded.has(account.uid));
+  if(!current)renderSteps(block,account,expanded.has(account.uid));
   const tasks=account.tasks||[];
   if(!tasks.length){
-   block.append(taskNode('p',(dailyDetails[account.detail]||'本轮无明细')+' · 任务清单未确认','task-note small'));
+   const reason=current&&account.detail==='result_unconfirmed'?'上游未返回任务':dailyDetails[account.detail];
+   block.append(taskNode('p',(reason||'无明细')+' · 任务清单未确认','task-note small'));
   }else{
    if(account.tasks_partial)block.append(taskNode('p','部分清单未确认，以下仅显示已收到的项目。','task-note small'));
    const table=taskNode('table',null,'assigned-table');
    table.setAttribute('aria-label',account.uid+' 的任务');
    const head=taskNode('thead'),header=taskNode('tr'),body=taskNode('tbody');
-   for(const title of ['任务','完成状态','进度','本轮到账']){
+   for(const title of ['任务','完成状态','进度',current?'已到账积分':'本轮到账']){
     const th=taskNode('th',title);th.scope='col';header.append(th);
    }
    head.append(header);
    for(const item of tasks){
     const tr=taskNode('tr');
     const name=taskNode('th',item.name||'名称未确认');name.scope='row';
-    if(item.id&&(!item.name||item.id.includes(':')))name.append(taskNode('small',item.id.replace(/^growth:/,'')));
+    if(item.id&&(!item.name||(!current&&item.id.includes(':'))))name.append(taskNode('small',item.id.replace(/^growth:/,'')));
     const status=Object.hasOwn(assignedStates,item.status)?assignedStates[item.status]:'未确认';
-    const progress=item.current==null&&item.target==null?'未确认':`${item.current??'未确认'} / ${item.target??'未确认'}`;
+    const progress=current&&item.id==='sign'&&item.streak_days!=null?'连签 '+item.streak_days+' 天':item.current==null&&item.target==null?'未确认':`${item.current??'未确认'} / ${item.target??'未确认'}`;
     const reward=item.reward==null?'未确认':item.reward+' 积分';
     tr.append(name,taskNode('td',status),taskNode('td',progress),taskNode('td',reward,item.reward==null?'':'confirmed-credit'));
     body.append(tr);
@@ -367,7 +373,41 @@ async function loadTaskDetail(id,scroll=true){
  catch(error){if(generation===detailGeneration&&error.name!=='AbortError')notice(error.message);}
  finally{taskReads.delete(controller);if(detailController===controller)detailController=undefined;}
 }
-$('task-refresh').addEventListener('click',loadTaskPage);
+let snapshotController;
+function setSnapshotBusy(busy){
+ $('task-refresh').disabled=busy;
+ $('snapshot-refresh').disabled=busy;
+ $('assigned-current').setAttribute('aria-busy',String(busy));
+}
+function cancelSnapshot(){
+ if(!snapshotController)return;
+ snapshotController.abort();snapshotController=undefined;
+ setSnapshotBusy(false);
+ $('snapshot-status').textContent='查询已取消，请重新刷新。';
+}
+async function refreshTasks(){
+ if(snapshotController||!taskPageVisible())return;
+ const controller=snapshotController=new AbortController();
+ const status=$('snapshot-status'),target=$('assigned-current');
+ setSnapshotBusy(true);target.replaceChildren();
+ status.textContent='正在查询账号任务…';
+ $('assigned-panel').scrollIntoView({block:'start'});
+ loadTaskState();
+ loadTaskHistory(false,true);
+ try{
+  const data=await jsonAPI('tasks/snapshot',undefined,controller.signal);
+  if(snapshotController!==controller||!taskPageVisible())return;
+  if(!Array.isArray(data.accounts))throw new Error('未收到账号清单');
+  renderAssigned(target,data,true);
+  status.textContent=`查询时间 ${formatTaskTime(data.observed_at)} · ${data.accounts.length} 个账号${data.partial?' · 部分结果未确认':''}`;
+ }catch(error){
+  if(snapshotController===controller)status.textContent='查询结果未确认 · '+error.message;
+ }finally{
+  if(snapshotController===controller){snapshotController=undefined;setSnapshotBusy(false);}
+ }
+}
+$('task-refresh').addEventListener('click',refreshTasks);
+$('snapshot-refresh').addEventListener('click',refreshTasks);
 $('task-more').addEventListener('click',()=>loadTaskHistory(false));
 $('task-detail-close').addEventListener('click',()=>cancelTaskDetail(true));
 document.addEventListener?.('visibilitychange',()=>{if(document.hidden)stopTaskReads();else if(page==='tasks')pollTaskRun();});

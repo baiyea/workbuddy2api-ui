@@ -172,16 +172,21 @@
     </fieldset>
    </details>
    <article class="panel assigned-panel" id="assigned-panel">
-    <h2>执行清单</h2>
+    <div class="task-card-heading"><h2>执行清单</h2><button id="snapshot-refresh" class="secondary">↻ 查询最新状态</button></div>
+    <p class="small task-note">刷新只查询账号，不启用或执行任务。签到显示今日已获积分，其他项目只显示上游明确确认的到账金额。</p>
+    <p id="snapshot-status" role="status" class="small task-note">点击“刷新任务”查询当前状态。</p>
     <details class="execution-scope" id="execution-scope">
      <summary>WorkBuddy-Daily 可执行项目</summary>
      <p class="small task-note">上游根据账号、活动和解锁情况决定执行或跳过。需手动完成的项目见上方任务清单。</p>
     </details>
-    <h3 id="execution-round">最近一轮</h3>
-    <p class="small task-note">按账号列出执行步骤、平台下发的任务和领取回执。已领取不代表本轮到账，缺少回执的字段显示“未确认”。</p>
-    <div id="assigned-latest"></div>
+    <div id="assigned-current"></div>
    </article>
-   <div id="execution-history" class="section-title"><h2>执行记录</h2><span class="muted small">含旧任务历史</span></div>
+   <div id="execution-history" class="section-title"><h2>执行记录</h2><span class="muted small">按轮次记录，含旧任务历史</span></div>
+   <details id="latest-record" class="panel execution-scope" hidden>
+    <summary id="execution-round">最近一轮</summary>
+    <p class="small task-note">这里显示执行当时保存的步骤、任务状态和本轮到账积分。缺少回执的字段显示“未确认”。</p>
+    <div id="assigned-latest"></div>
+   </details>
    <article id="task-detail" class="panel task-detail" hidden><div class="section-title"><h2 id="task-detail-title">执行详情</h2><button id="task-detail-close" class="quiet">关闭</button></div><p id="task-detail-meta" class="muted small"></p><pre id="task-accounts" class="task-accounts"></pre><div id="assigned-detail"></div><h3>脱敏日志摘要</h3><pre id="task-log" class="task-log"></pre><p id="task-log-truncated" class="muted small" hidden>日志已按服务端上限截断。</p></article>
    <div class="panel table-wrap"><table><thead><tr><th>任务</th><th>状态</th><th>开始时间</th><th>来源</th><th>操作</th></tr></thead><tbody id="task-history-body"></tbody></table><p id="task-history-empty" class="empty">还没有任务记录。</p></div><button id="task-more" class="secondary task-more" hidden>加载更早记录</button>
   </section>

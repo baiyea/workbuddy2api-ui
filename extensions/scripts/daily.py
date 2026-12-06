@@ -47,7 +47,8 @@ class TaskRows:
     LABELS = {"sign": "每日签到", "travel": "猫猫旅行", "redeem": "连登兑换",
               "gift": "礼包", "compensation": "补偿"}
 
-    def __init__(self, labels, secret):
+    def __init__(self, labels, secret, snapshot=False):
+        self.snapshot = snapshot
         self.labels = labels
         self.secret = secret
         self.rows = {}
@@ -104,6 +105,8 @@ class TaskRows:
             if row["status"] == "claimed" and status != "claimed":
                 continue
             row["status"] = status
+            if self.snapshot and status == "claimed" and observed_credit(raw) is not None:
+                row["reward"] = observed_credit(raw)
             progress = raw.get("progress")
             if isinstance(progress, dict):
                 row.update(current=number(progress.get("current")), target=number(progress.get("target")))
@@ -113,9 +116,14 @@ class TaskRows:
         if not isinstance(code, str) or not code:
             return
         spec = next((s for s in specs if s["code"] == camp), {})
-        label = next((t["label"] for t in spec.get("tasks", []) if t["task"] == code), code)
+        fallback = task.get("title") or task.get("task_name")
+        if not self.safe_title(fallback):
+            fallback = "邀请" if code == "invite" else "名称未确认（%s）" % code
+        label = next((t["label"] for t in spec.get("tasks", []) if t["task"] == code), fallback)
         row = self.item(f"campaign:{camp}:{code}", spec.get("label", camp) + " · " + label)
         if row is not None:
+            if self.snapshot and progress.get("claimed_at"):
+                row["reward"] = observed_credit(progress)
             row.update(status="claimed" if progress.get("claimed_at") else
                        "completed" if progress.get("completed_at") else "unknown",
                        current=number(progress.get("progress")), target=number(task.get("target_count")))
@@ -148,13 +156,85 @@ def expired(status, payload):
         marker in message for marker in ("token expired", "invalid token", "token has expired", "令牌已过期"))
 
 
+def observed_credit(raw, field="credit_granted"):
+    # A listed reward or a claim flag does not prove the credited amount.
+    if raw.get("credit_delayed") or raw.get("creditDelayed"):
+        return None
+    return number(raw.get(field))
+
+
+def inspect_accounts(native, realm, accounts, emit):
+    """Call only the pinned readers. Never enter either native main."""
+    from daily_http import Session
+
+    cn = realm == "cn"
+    labels = native["TASK_NAME_CN" if cn else "GROWTH_TASK_LABELS"]
+    receipts = native["_credits"]
+    Session.inspect_only = True
+    try:
+        for account in accounts:
+            uid = account["uid"]
+            token = account["access_token" if cn else "token"]
+            receipts.clear()
+            rows = receipts.tasks = TaskRows(labels, token, snapshot=True)
+            done = total = s = None
+            Session.read_failed = False
+            try:
+                if cn:
+                    s = native["new_api"](token)
+                    s.headers["X-User-Id"] = uid
+                    data = native["_checkin_status"](s)
+                else:
+                    res = native["post_json"](native["STATUS_PATH"], token, uid, retries=1)
+                    data = native["json_of"](res).get("data") or {}
+                checked = data.get("today_checked_in", data.get("todayCheckedIn"))
+                if checked in (True, 1) or data.get("active") is True:
+                    row = rows.item("sign", "每日签到")
+                    row["streak_days"] = number(data.get("streak_days", data.get("streakDays")))
+                    if checked in (True, 1):
+                        row["status"] = "completed"
+                        field = "today_credit" if "today_credit" in data else "todayCredit"
+                        row["reward"] = observed_credit(data, field)
+                    elif checked in (False, 0):
+                        row["status"] = "pending"
+                elif data.get("active") is not False:
+                    rows.partial = True
+            except Exception:
+                rows.partial = True
+            try:
+                if cn:
+                    snap = native["_build_task_snapshot"](s)
+                    rows.partial |= bool(snap.get("errors"))
+                    desktop = snap["sources"]["desktop"]
+                    if desktop["ok"]:
+                        done = native["_summarize_task_completion"](desktop["rows"], {})[0]
+                        total = len(desktop["rows"])
+                    for spec in native["CAMPAIGN_SPECS"]:
+                        native["campaign_tasks"](s, uid, spec["code"])
+                else:
+                    native["fetch_growth_tasks"](token, uid)
+            except Exception:
+                rows.partial = True
+            rows.partial |= Session.read_failed
+            emit(uid, "unknown", receipts, done, total)
+    finally:
+        Session.inspect_only = False
+
+
 def main():
     realm, = sys.argv[1:]
+    inspect = realm.startswith("inspect-")
+    if inspect:
+        realm = realm.removeprefix("inspect-")
     script = {"cn": "workbuddy_daily.py", "global": "workbuddy_intl_daily.py"}[realm]
     state = os.environ["WORKBUDDY_STATE_DIR"].strip()
     if not state:
         raise ValueError()
-    Path(state).mkdir(parents=True, exist_ok=True)
+    if inspect:
+        # Native module import initializes STATE_DIR. Avoid creating per-account state.
+        os.environ["WORKBUDDY_STATE_DIR"] = str(HERE)
+    else:
+        Path(state).mkdir(parents=True, exist_ok=True)
     for key in list(os.environ):
         if key.startswith("WORKBUDDY_") and key != "WORKBUDDY_STATE_DIR":
             del os.environ[key]
@@ -189,7 +269,10 @@ def main():
 
     with open(os.devnull, "w", encoding="utf-8") as sink, redirect_stdout(sink), redirect_stderr(sink):
         native = runpy.run_path(str(NATIVE / script))
-        native["main"](accounts, emit)
+        if inspect:
+            inspect_accounts(native, realm, accounts, emit)
+        else:
+            native["main"](accounts, emit)
     if pending:
         raise RuntimeError()
 

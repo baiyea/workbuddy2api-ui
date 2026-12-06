@@ -29,12 +29,13 @@ type Balance struct {
 	ObservedAt time.Time `json:"observed_at"`
 }
 type AssignedTask struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Status  string `json:"status"`
-	Current *int64 `json:"current"`
-	Target  *int64 `json:"target"`
-	Reward  *int64 `json:"reward"`
+	StreakDays *int64 `json:"streak_days,omitempty"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Current    *int64 `json:"current"`
+	Target     *int64 `json:"target"`
+	Reward     *int64 `json:"reward"`
 }
 
 type ExecutionStep struct {

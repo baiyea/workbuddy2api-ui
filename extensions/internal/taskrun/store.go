@@ -209,6 +209,7 @@ func cloneRun(r Run) Run {
 		a.Tasks = append([]scheduler.AssignedTask(nil), a.Tasks...)
 		for j := range a.Tasks {
 			t := &a.Tasks[j]
+			t.StreakDays = cloneCount(t.StreakDays)
 			t.Current, t.Target, t.Reward = cloneCount(t.Current), cloneCount(t.Target), cloneCount(t.Reward)
 		}
 	}

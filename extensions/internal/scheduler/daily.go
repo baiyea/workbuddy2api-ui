@@ -37,6 +37,7 @@ var dailyTimes = func() []string {
 }()
 
 type dailyState struct {
+	query sync.Mutex
 	sync.Mutex
 	dir     string
 	enabled bool
@@ -160,11 +161,26 @@ func dailyRealm(a *auth.Auth) string {
 }
 
 func (s *Scheduler) ExecuteTask(ctx context.Context, id string) (TaskResult, error) {
+	return s.dailyAccounts(ctx, id, false)
+}
+
+// SnapshotDaily bypasses the runner, history, credential refresh and progress publication.
+func (s *Scheduler) SnapshotDaily(ctx context.Context) (TaskResult, error) {
+	if !s.daily.query.TryLock() {
+		return TaskResult{}, errors.New("query in progress")
+	}
+	defer s.daily.query.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	return s.dailyAccounts(ctx, DailyID, true)
+}
+
+func (s *Scheduler) dailyAccounts(ctx context.Context, id string, inspect bool) (TaskResult, error) {
 	result := TaskResult{Accounts: []AccountResult{}}
 	s.daily.Lock()
 	dir, enabled := s.daily.dir, s.daily.enabled
 	s.daily.Unlock()
-	if id != DailyID || !enabled {
+	if id != DailyID || (!enabled && !inspect) {
 		return result, errors.New("task unavailable")
 	}
 	if s.cfg.Pool == nil {
@@ -172,7 +188,7 @@ func (s *Scheduler) ExecuteTask(ctx context.Context, id string) (TaskResult, err
 	}
 	emit := func(r AccountResult) {
 		result.Accounts = append(result.Accounts, r)
-		if publish, ok := ctx.Value(progressKey{}).(func(AccountResult)); ok {
+		if publish, ok := ctx.Value(progressKey{}).(func(AccountResult)); ok && !inspect {
 			publish(r)
 		}
 	}
@@ -215,7 +231,7 @@ func (s *Scheduler) ExecuteTask(ctx context.Context, id string) (TaskResult, err
 				emit(AccountResult{UID: st.UID, Status: "skipped", Detail: skip})
 				continue
 			}
-			if snap.NeedsRefresh(checkinRefreshSkew) && snap.RefreshToken != "" && s.cfg.Upstream != nil {
+			if !inspect && snap.NeedsRefresh(checkinRefreshSkew) && snap.RefreshToken != "" && s.cfg.Upstream != nil {
 				err := s.cfg.Upstream.RefreshToken(a)
 				if err == nil {
 					err = a.SaveAtomic()
@@ -237,7 +253,7 @@ func (s *Scheduler) ExecuteTask(ctx context.Context, id string) (TaskResult, err
 			continue
 		}
 		report := func(r AccountResult) {
-			if r.Detail == "token_expired" {
+			if !inspect && r.Detail == "token_expired" {
 				c := sent[r.UID]
 				s.cfg.Pool.WithCurrent(c.live, func() {
 					if c.live.MarkExpired(c.snapshot) != nil {
@@ -247,7 +263,11 @@ func (s *Scheduler) ExecuteTask(ctx context.Context, id string) (TaskResult, err
 			}
 			emit(r)
 		}
-		if err := runDaily(ctx, repoRoot(), filepath.Join(dir, realm), realm, accounts, report); err != nil {
+		mode := realm
+		if inspect {
+			mode = "inspect-" + realm
+		}
+		if err := runDaily(ctx, repoRoot(), filepath.Join(dir, realm), mode, accounts, report); err != nil {
 			runErr = err
 		}
 	}
@@ -271,8 +291,10 @@ func runDaily(ctx context.Context, root, dir, realm string, accounts []dailyAcco
 			}
 		}
 	}()
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return err
+	if !strings.HasPrefix(realm, "inspect-") {
+		if err = os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Hour)
 	defer cancel()
@@ -340,7 +362,7 @@ func (r AccountResult) ValidProgress() bool {
 		default:
 			return false
 		}
-		for _, v := range []*int64{t.Current, t.Target, t.Reward} {
+		for _, v := range []*int64{t.Current, t.Target, t.Reward, t.StreakDays} {
 			if v != nil && (*v < 0 || *v > 1<<53-1) {
 				return false
 			}
