@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -9,6 +11,42 @@ from release_version import set_version
 
 
 class ReleaseVersionTest(unittest.TestCase):
+    def test_changed_version_compares_manifest_field_and_rejects_reused_tags(self):
+        script = Path(__file__).with_name('release_version.py').resolve()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = root / 'desktop' / 'tauri.conf.json'
+            manifest.parent.mkdir()
+
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=root, text=True).strip()
+
+            def commit(version, title):
+                manifest.write_text(json.dumps({'version': version, 'title': title}), encoding='utf-8')
+                git('add', '.')
+                git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                    'commit', '-qm', title)
+                return git('rev-parse', 'HEAD')
+
+            def detect(before):
+                return subprocess.run([sys.executable, str(script), '--changed-since', before],
+                                      cwd=root, capture_output=True, text=True)
+
+            git('init', '-q')
+            base = commit('0.1.0', 'initial')
+            git('tag', 'v0.1.0')
+            commit('0.1.0', 'rename')
+            result = detect(base)
+            self.assertEqual((result.returncode, result.stdout.strip()), (0, ''))
+            release = commit('0.3.0-rc.1', 'release')
+            self.assertEqual(detect(base).stdout.strip(), 'v0.3.0-rc.1')
+            git('tag', 'v0.3.0-rc.1')
+            self.assertEqual(detect(base).stdout.strip(), 'v0.3.0-rc.1')
+            commit('0.1.0', 'reuse')
+            self.assertNotEqual(detect(release).returncode, 0)
+            commit('0.3.0\nother=value', 'invalid')
+            self.assertNotEqual(detect(base).returncode, 0)
+
     def test_tag_updates_all_manifests_without_changing_dependencies(self):
         source = Path(__file__).resolve().parents[1]
         names = ('tauri.conf.json', 'package.json', 'package-lock.json', 'Cargo.toml', 'Cargo.lock')

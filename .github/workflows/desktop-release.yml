@@ -1,6 +1,11 @@
 name: Desktop Release
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
   push:
     tags:
       - 'v*'
@@ -9,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-release-${{ github.ref }}
+  group: desktop-release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -40,7 +45,7 @@ jobs:
       run:
         shell: bash
     env:
-      RELEASE_TAG: ${{ github.ref_name }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       RUST_VERSION: '1.97.1'
       MACOSX_DEPLOYMENT_TARGET: '12.0'
       CARGO_INCREMENTAL: '0'
@@ -111,8 +116,12 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RELEASE_TAG: ${{ github.ref_name }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: source
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: desktop-*
@@ -128,9 +137,18 @@ jobs:
                  "wb2api-desktop-macos-x64-$version.dmg")
           for file in "${files[@]}"; do test -s "$file"; done
           sha256sum "${files[@]}" > SHA256SUMS.txt
+      - name: Create version tag on the verified main commit
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        working-directory: source
+        run: git push origin "HEAD:refs/tags/$RELEASE_TAG"
       - name: Upload draft assets, then publish
         shell: bash
         run: |
+          verify_tag() {
+            git -C source fetch --no-tags origin "refs/tags/$RELEASE_TAG"
+            test "$(git -C source rev-parse 'FETCH_HEAD^{commit}')" = "$(git -C source rev-parse HEAD)"
+          }
+          verify_tag
           if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft'); then
             if [[ "$draft" != true ]]; then
               echo 'Release already published; use a new version tag instead of replacing its assets.' >&2
@@ -145,4 +163,13 @@ jobs:
               "${flags[@]}"
           fi
           gh release upload "$RELEASE_TAG" dist/* --clobber
-          gh release edit "$RELEASE_TAG" --draft=false
+          # Keep maintenance releases on older lines from replacing Latest.
+          published=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))')
+          newest=$(printf '%s\n' "$published" "$RELEASE_TAG" | sort -V | tail -n 1)
+          latest=()
+          if [[ "$RELEASE_TAG" == *-* || "$RELEASE_TAG" != "$newest" ]]; then
+            latest+=(--latest=false)
+          fi
+          verify_tag
+          gh release edit "$RELEASE_TAG" --draft=false "${latest[@]}"

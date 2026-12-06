@@ -1,18 +1,42 @@
 #!/usr/bin/env python3
-"""Set desktop build versions from a release tag, without committing any files."""
+"""Detect a desktop release or apply its tag to the build manifests."""
 import argparse
 import json
 from pathlib import Path
 import re
+import subprocess
 import tomllib
 
 
-def set_version(desktop, tag):
+def parse_tag(tag):
     number = r'(0|[1-9][0-9]*)'
     match = re.fullmatch(rf'v{number}\.{number}\.{number}(?:-(?:alpha|beta|rc)\.{number})?', tag)
     if not match or any(int(value) > 65535 for value in match.groups() if value is not None):
         raise ValueError('Expected vX.Y.Z or vX.Y.Z-{alpha|beta|rc}.N; numbers must be 0..65535')
-    version = tag[1:]
+    return tag[1:]
+
+
+def changed_tag(before):
+    def git(*args):
+        return subprocess.check_output(['git', *args]).strip()
+
+    def version_at(revision):
+        return json.loads(git('show', f'{revision}:desktop/tauri.conf.json'))['version']
+
+    version = version_at('HEAD')
+    if version == version_at(before):
+        return ''
+    tag = f'v{version}'
+    parse_tag(tag)
+    if git('tag', '--list', tag):
+        target = git('rev-parse', f'refs/tags/{tag}^{{commit}}')
+        if target != git('rev-parse', 'HEAD'):
+            raise ValueError(f'{tag} already points to another commit. Choose a new version.')
+    return tag
+
+
+def set_version(desktop, tag):
+    version = parse_tag(tag)
     changes = {}
     for name in ('tauri.conf.json', 'package.json', 'package-lock.json'):
         path = desktop / name
@@ -41,6 +65,11 @@ def set_version(desktop, tag):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--tag', required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--tag')
+    mode.add_argument('--changed-since', metavar='COMMIT')
     args = parser.parse_args()
-    print(set_version(Path(__file__).resolve().parents[1], args.tag))
+    if args.changed_since is not None:
+        print(changed_tag(args.changed_since))
+    else:
+        print(set_version(Path(__file__).resolve().parents[1], args.tag))

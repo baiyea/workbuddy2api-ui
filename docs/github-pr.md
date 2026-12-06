@@ -12,7 +12,8 @@ flowchart TD
     E -->|是| F["Squash 合并"]
     F --> G{"main 的合并提交复验通过？"}
     G -->|否| H["暂停发布，提交修复或撤回 PR"]
-    G -->|是，且已获发布授权| I["走桌面 Release 或镜像发布入口"]
+    G -->|是，桌面版本变更已获授权| I["自动打包、创建标签并发布桌面 Release"]
+    G -->|是，已获镜像发布授权| K["执行镜像发布脚本"]
 ```
 
 ## 开发与审查
@@ -76,6 +77,6 @@ flowchart TD
 
 ## 发布授权
 
-- **桌面**。选定 `main` 上复验通过的提交，获得桌面发布授权后推送 `v*` 版本标签。标签决定包版本，并触发当前自动发布流程。核对发布附件、SHA-256 和对应平台实测。 [Desktop Release](../desktop/README.md#github-releases-自动发布)
+- **桌面**。修改 `desktop/tauri.conf.json` 的 `version` 时，在更新 `main` 前取得桌面发布授权。直接推送或合并 PR 都会触发 `main` 的 `push` 事件。CI 检测到版本变更且 **CI gate** 通过后自动打包、打标签并公开 GitHub Release，无需另建发布 PR。核对发布提交、附件、SHA-256 和对应平台实测。 [Desktop Release](../desktop/README.md#github-releases-自动发布)
 - **Docker**。核对已提交的构建输入和测试结果，获得镜像发布授权后按发布脚本执行。两个 `linux/amd64` 镜像使用同一新时间戳，隔离验收通过后推送，回拉验证后更新 Compose 标签。 [构建与发布](../AGENTS.md#构建与发布)
 - Git 推送、桌面发布、镜像发布、实际部署和服务重启各自需要相应授权。PR CI 只读，不携带发布密钥，发布流程从已验证提交重新构建。
