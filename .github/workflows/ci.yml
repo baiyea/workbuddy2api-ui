@@ -1,0 +1,168 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  scope:
+    name: Change scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      docker: ${{ steps.scope.outputs.docker }}
+      desktop: ${{ steps.scope.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - name: Select additional jobs
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: python scripts/ci.py scope
+
+  checks:
+    name: Linux checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.26.0'
+          cache-dependency-path: |
+            upstream/go.sum
+            extensions/third_party/relaykit/go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+      - name: Test Python helpers
+        run: |
+          python -m unittest discover -s scripts -p 'test_*.py' -v
+          python -m unittest discover -s deploy -p 'test_*.py' -v
+          python -m unittest discover -s desktop/scripts -p 'test_*.py' -v
+      - run: bash scripts/check.sh
+      - run: docker compose --env-file /dev/null -f docker-compose.yml config --quiet
+
+  docker:
+    name: Docker acceptance
+    needs: scope
+    if: needs.scope.outputs.docker == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - name: Run SDK and isolated gateway acceptance
+        run: |
+          python -m venv "$RUNNER_TEMP/wb2a-sdk"
+          sdk_python="$RUNNER_TEMP/wb2a-sdk/bin/python"
+          "$sdk_python" -m pip install anthropic==0.67.0 openai==2.6.1 httpx==0.28.1
+          "$sdk_python" scripts/check_anthropic_sdk.py
+          WB2A_SDK_PYTHON="$sdk_python" WB2A_RESPONSES_SDK_PYTHON="$sdk_python" bash scripts/acceptance.sh
+
+  desktop:
+    name: Desktop (${{ matrix.platform }})
+    needs: scope
+    if: needs.scope.outputs.desktop == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            platform: windows-x64
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: macos-x64
+    env:
+      RUST_VERSION: '1.97.1'
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.26.0'
+          cache-dependency-path: |
+            upstream/go.sum
+            extensions/third_party/relaykit/go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+      - name: Set up Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+          rustup default "$RUST_VERSION"
+          rustup target add '${{ matrix.target }}'
+      - name: Test native core and console
+        run: |
+          python scripts/overlay.py prepare --output .build/ci-core
+          go -C .build/ci-core test ./...
+          go -C console test ./...
+          node --test console/web_test.cjs
+      - name: Prepare self-contained runtime
+        run: python desktop/scripts/prepare.py --target '${{ matrix.target }}'
+      - name: Test desktop lifecycle with native runtime
+        run: |
+          cargo fmt --manifest-path desktop/Cargo.toml --check
+          cargo clippy --manifest-path desktop/Cargo.toml --locked --all-targets -- -D warnings
+          cargo test --manifest-path desktop/Cargo.toml --locked --all-targets
+          cargo test --manifest-path desktop/Cargo.toml --locked --test runtime -- --ignored
+
+  gate:
+    name: CI gate
+    if: always()
+    needs: [scope, checks, docker, desktop]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - name: Verify job results
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python scripts/ci.py gate
