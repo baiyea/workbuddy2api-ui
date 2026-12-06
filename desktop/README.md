@@ -54,13 +54,15 @@ macOS 包内应用为 `wb2api-desktop.app`。直接运行底层 `tauri build` �
 
 ## GitHub Releases 自动发布
 
-获得桌面发布授权后，从 `main` 开分支，选择尚未使用的版本号。运行以下命令同步桌面清单和锁文件中的应用版本，再按 [PR 指南](../docs/github-pr.md) 提交和合并。
+自动发版由 GitHub Actions 监听 `main` 的 `push` 事件，无需创建发布 PR 或手动打标签。获得桌面发布授权后，选择尚未使用的版本号，用以下命令同步桌面清单和锁文件中的应用版本。
 
 ```powershell
 python desktop/scripts/release_version.py --tag v0.3.0
 ```
 
-[CI](../.github/workflows/ci.yml) 比较一次推送前后 `desktop/tauri.conf.json` 的 `version`。只有 `main` 上该字段变更且 **CI gate** 通过，才调用 [Desktop Release](../.github/workflows/desktop-release.yml)。三个平台各自测试并生成安装包，汇总任务确认附件齐全后，在本次通过检查的提交上创建 `v<version>` 标签并公开 Release。PR 只检查，手动运行 CI、仅改其他字段或缺少比较提交时均跳过发布。
+提交版本变更后，有直接推送权限的维护者可将提交推送到 `main`。若仓库的分支规则要求通过 PR 合并，合并时也会触发相同的 `push` 事件。
+
+[CI](../.github/workflows/ci.yml) 比较推送前后 `desktop/tauri.conf.json` 的 `version`。该字段变更且 **CI gate** 通过后，自动调用 [Desktop Release](../.github/workflows/desktop-release.yml)。三个平台各自测试并生成安装包，汇总任务确认附件齐全后，在本次通过检查的提交上创建 `v<version>` 标签并公开 Release。版本未变、缺少比较提交、PR 检查或手动运行 CI 时均跳过自动发布。
 
 也可在获授权且通过复验的提交上推送新的 `v*` 标签，直接触发同一打包流程。两种入口按标签串行执行，构建时按标签同步 Tauri、Cargo、npm 的应用版本。支持 `vX.Y.Z` 和预发布 `vX.Y.Z-alpha.N`、`vX.Y.Z-beta.N`、`vX.Y.Z-rc.N`。数字范围为 0–65535，不能带多余前导零。
 
