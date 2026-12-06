@@ -303,3 +303,32 @@ func TestStoreRejectsCorruptHistoryWithoutOverwrite(t *testing.T) {
 		})
 	}
 }
+
+func TestAssignedTasksPersistWithoutAliases(t *testing.T) {
+	s := openTestStore(t)
+	now := time.Now().UTC()
+	r := completedRun("assigned", now)
+	r.TaskID = scheduler.DailyID
+	zero := int64(0)
+	r.Accounts = []scheduler.AccountResult{{UID: "a", Status: "success", Detail: "daily_complete", Tasks: []scheduler.AssignedTask{
+		{ID: "growth:a", Name: "体验资料库", Status: "claimed", Reward: &zero, Current: &zero},
+	}}}
+	if err := s.Put(r, now); err != nil {
+		t.Fatal(err)
+	}
+	zero = 99
+	got, _ := s.Get(r.ID)
+	*got.Accounts[0].Tasks[0].Reward = 88
+	got.Accounts[0].Tasks[0].Name = "other"
+	reopened, err := OpenStore(s.path, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, store := range []*Store{s, reopened} {
+		got, _ := store.Get(r.ID)
+		item := got.Accounts[0].Tasks[0]
+		if item.Name != "体验资料库" || *item.Reward != 0 || *item.Current != 0 || item.Target != nil {
+			t.Fatal(item)
+		}
+	}
+}

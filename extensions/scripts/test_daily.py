@@ -84,11 +84,54 @@ class DailyTest(unittest.TestCase):
             self.assertNotIn("refresh", req.url)
         return [json.loads(s) for s in out.getvalue().splitlines()], [r for r, _, _ in calls]
 
+    def test_campaign_and_distinct_travel_receipts(self):
+        from daily import Credits, TaskRows
+        rows = TaskRows({}, "secret")
+        for camp in ("one", "two"):
+            rows.campaign(camp, {"task_code":"chat","reward_credit":50,"target_count":3},
+                          {"claimed_at":"today"} if camp=="one" else {}, [])
+        receipts = Credits()
+        for ref in ("1", "1", "2"):
+            receipts.record(("travel", ref), 200, {"code":0}, 5)
+        receipts.record(("campaign","one","chat"), 200, {"code":0}, 0)
+        result = {t["id"]: t for t in rows.finish(receipts, False)}
+        self.assertEqual(result["travel"]["reward"], 10)
+        self.assertEqual(result["campaign:one:chat"]["reward"], 0)
+        self.assertIsNone(result["campaign:two:chat"]["reward"])
+        self.assertIsNone(result["campaign:one:chat"]["current"])
+        self.assertEqual(result["campaign:two:chat"]["status"], "unknown")
+
+    def test_observed_tasks_only_and_per_account_isolation(self):
+        def handler(session, req, **kw):
+            if req.url.endswith("/growth/tasks"):
+                if req.headers.get("Authorization") == "Bearer other":
+                    return response({"tasks":[]})
+                return response({"tasks":[
+                    {"task_code":"new_code","title":"平台任务","accept_status":"accepted",
+                     "progress":{"current":0,"target":3},"reward_credit":999},
+                    {"task_code":"first_chat","claimed":True,"reward_credit":100},
+                    {"task_code":"mystery","name":"private-token","progress":{"target":2}}
+                ]})
+            return gateway(session, req, **kw)
+        for realm in ("cn", "global"):
+            results, _ = self.run_daily(realm, handler, accounts=[
+                {"uid":"u","token":"private-token"},{"uid":"v","token":"other"}])
+            items = {t["id"]: t for t in results[0]["tasks"]}
+            self.assertEqual(len(items), len(results[0]["tasks"]))
+            self.assertEqual(items["growth:new_code"], dict(id="growth:new_code", name="平台任务",
+                             status="accepted", current=0, target=3, reward=None))
+            self.assertEqual(items["growth:first_chat"]["status"], "claimed")
+            self.assertIsNone(items["growth:first_chat"]["reward"])
+            self.assertEqual(items["growth:mystery"]["status"], "unknown")
+            self.assertIsNone(items["growth:mystery"]["current"])
+            self.assertEqual([t["id"] for t in results[1]["tasks"]], ["sign"])
+
     def test_cn_isolated_failed_account_then_checkin(self):
         results, calls = self.run_daily("cn", accounts=[
             {"uid": "bad", "token": "invalid"}, {"uid": "u", "token": "private-token"}])
         self.assertEqual(results[0], dict(uid="bad", status="failed", detail="token_expired",
                                          reward=None, done=None, total=None, before=None, after=None))
+        self.assertEqual(results[1].pop("tasks")[0]["reward"], 12)
         self.assertEqual(results[1], dict(uid="u", status="success", detail="daily_complete",
                                          reward=12, done=1, total=1, before=0, after=0))
         self.assertEqual(calls[0].headers["X-User-Id"], "bad")
@@ -96,6 +139,7 @@ class DailyTest(unittest.TestCase):
 
     def test_global_full_native_flow(self):
         results, calls = self.run_daily("global")
+        self.assertEqual(results[0].pop("tasks")[0]["reward"], 12)
         self.assertEqual(results, [dict(uid="u", status="success", detail="daily_complete",
                                         reward=12, done=1, total=1, before=0, after=0)])
         paths = [urlsplit(r.url).path for r in calls]
@@ -190,6 +234,9 @@ class DailyTest(unittest.TestCase):
                 self.assertTrue(submitted)
                 self.assertEqual(results[0]["reward"], expected)
                 self.assertEqual(results[0]["done"], int(readback))
+                task = next(t for t in results[0]["tasks"] if t["id"] == "growth:first_chat")
+                self.assertEqual(task["reward"], 7 if expected == 19 else None)
+                self.assertEqual(task["status"], "claimed" if readback else "completed")
 
     def test_duplicate_receipt_is_not_a_new_credit(self):
         def duplicate(session, req, **kw):

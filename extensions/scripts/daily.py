@@ -3,6 +3,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import sys
 
@@ -38,6 +39,94 @@ class Credits(dict):
             pending.extend(row[k] for k in ("data", "result", "resp", "response")
                            if isinstance(row.get(k), dict))
         self.setdefault(key, credit)
+
+
+class TaskRows:
+    """Passive account snapshot. Only explicit receipt keys can populate reward."""
+    MAX_ROWS = 512
+    LABELS = {"sign": "每日签到", "travel": "猫猫旅行", "redeem": "连登兑换",
+              "gift": "礼包", "compensation": "补偿"}
+
+    def __init__(self, labels, secret):
+        self.labels = labels
+        self.secret = secret
+        self.rows = {}
+        self.partial = False
+
+    def item(self, key, title=None):
+        if (not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,160}", key)
+                or (self.secret and self.secret in key)
+                or (key not in self.rows and len(self.rows) >= self.MAX_ROWS)):
+            self.partial = True
+            return None
+        row = self.rows.setdefault(key, dict(id=key, name="", status="unknown",
+                                             current=None, target=None, reward=None))
+        if (isinstance(title, str) and title.strip() and title.isprintable()
+                and len(title.encode("utf-8")) <= 240
+                and not (self.secret and self.secret in title)
+                and not re.search(r"https?://|bearer |[A-Za-z0-9_-]{40,}", title, re.I)):
+            row["name"] = title.strip()
+        return row
+
+    def growth(self, rows):
+        for raw in rows:
+            if not isinstance(raw, dict):
+                continue
+            code = raw.get("task_code") or raw.get("code")
+            if not isinstance(code, str) or not code.strip():
+                continue
+            code = code.strip()
+            title = (raw.get("title") or raw.get("task_title") or raw.get("task_name")
+                     or raw.get("name") or self.labels.get(code))
+            row = self.item("growth:" + code, title)
+            if row is None:
+                continue
+            status = str(raw.get("accept_status") or raw.get("status") or "").strip().lower()
+            if str(raw.get("claimed")).lower() == "true" or status == "claimed":
+                status = "claimed"
+            elif raw.get("locked") is True:
+                status = "locked"
+            elif status in ("already_accepted", "in_progress"):
+                status = "accepted"
+            elif status not in ("completed", "accepted", "available", "not_accepted", "locked", "pending"):
+                status = "unknown"
+            # Some endpoints lag behind a confirmed claim for the same task.
+            if row["status"] == "claimed" and status != "claimed":
+                continue
+            row["status"] = status
+            progress = raw.get("progress")
+            if isinstance(progress, dict):
+                row.update(current=number(progress.get("current")), target=number(progress.get("target")))
+
+    def campaign(self, camp, task, progress, specs):
+        code = task.get("task_code")
+        if not isinstance(code, str) or not code:
+            return
+        spec = next((s for s in specs if s["code"] == camp), {})
+        label = next((t["label"] for t in spec.get("tasks", []) if t["task"] == code), code)
+        row = self.item(f"campaign:{camp}:{code}", spec.get("label", camp) + " · " + label)
+        if row is not None:
+            row.update(status="claimed" if progress.get("claimed_at") else
+                       "completed" if progress.get("completed_at") else "unknown",
+                       current=number(progress.get("progress")), target=number(task.get("target_count")))
+
+    def finish(self, receipts, signed):
+        if signed:
+            row = self.item("sign", self.LABELS["sign"])
+            if row is not None:
+                row["status"] = "completed"
+        for key, value in receipts.items():
+            if isinstance(key, tuple):
+                key = ":".join(key) if key[0] in ("growth", "campaign") else key[0]
+            row = self.item(key)
+            if row is not None:
+                if not row["name"]:
+                    self.item(key, self.LABELS.get(key) or self.labels.get(key.split(":")[-1]))
+                row["status"] = "claimed"
+                row["reward"] = (row["reward"] or 0) + value
+        for row in self.rows.values():
+            row["reward"] = number(row["reward"])
+        return sorted(self.rows.values(), key=lambda row: row["id"] != "sign")
 
 
 def expired(status, payload):
@@ -79,6 +168,11 @@ def main():
         row = dict(uid=uid, status=status, detail=detail,
                    reward=number(sum(receipts.values())) if receipts else None,
                    done=number(done), total=number(total), before=number(before), after=number(after))
+        items = receipts.tasks.finish(receipts, status == "success")
+        if items:
+            row["tasks"] = items
+        if receipts.tasks.partial:
+            row["tasks_partial"] = True
         print(json.dumps(row), file=output, flush=True)
 
     with open(os.devnull, "w", encoding="utf-8") as sink, redirect_stdout(sink), redirect_stderr(sink):

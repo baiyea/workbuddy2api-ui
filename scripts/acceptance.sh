@@ -457,6 +457,9 @@ assert run["status"] == "success" and run["request_id"] == sys.argv[2]
 a,=run["accounts"]
 assert a["uid"]=="mock" and a["status"]=="success" and a["detail"]=="daily_complete"
 assert a["reward"]==12 and a["before"]["value"]==a["after"]["value"]==0 and a["done"]==a["total"]==1
+items={row["id"]:row for row in a["tasks"]}
+assert items["sign"]["reward"]==12
+assert items["growth:first_chat"]["status"]=="claimed" and items["growth:first_chat"]["reward"] is None
 assert "mock-token" not in sys.argv[1] and "mock-refresh" not in sys.argv[1]
 ' "$run_json" "$request_id"
 legacy_key_digest="$(compose_for "$legacy_project" "$legacy_port" exec -T core sha256sum /run/wb2a/keys.json | cut -d' ' -f1)"

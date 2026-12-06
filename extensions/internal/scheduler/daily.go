@@ -11,9 +11,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"workbuddy2api/internal/auth"
 	"workbuddy2api/internal/durablefs"
@@ -296,6 +298,7 @@ func runDaily(ctx context.Context, root, dir, realm string, accounts []dailyAcco
 		return err
 	}
 	scan := bufio.NewScanner(stdout)
+	scan.Buffer(make([]byte, 4096), 1<<20)
 	for scan.Scan() {
 		r, ok := dailyEvent(scan.Bytes())
 		if !ok || !remaining[r.UID] {
@@ -310,7 +313,29 @@ func runDaily(ctx context.Context, root, dir, realm string, accounts []dailyAcco
 	return errors.Join(scan.Err(), cmd.Wait())
 }
 
+var assignedID = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,160}$`)
+
 func (r AccountResult) ValidProgress() bool {
+	if len(r.Tasks) > 512 {
+		return false
+	}
+	ids := make(map[string]bool, len(r.Tasks))
+	for _, t := range r.Tasks {
+		if !assignedID.MatchString(t.ID) || ids[t.ID] || len(t.Name) > 240 || strings.IndexFunc(t.Name, unicode.IsControl) >= 0 {
+			return false
+		}
+		ids[t.ID] = true
+		switch t.Status {
+		case "claimed", "completed", "accepted", "available", "not_accepted", "locked", "pending", "unknown":
+		default:
+			return false
+		}
+		for _, v := range []*int64{t.Current, t.Target, t.Reward} {
+			if v != nil && (*v < 0 || *v > 1<<53-1) {
+				return false
+			}
+		}
+	}
 	return (r.Done == nil || *r.Done >= 0) && (r.Total == nil || *r.Total >= 0) && (r.Done == nil || r.Total == nil || *r.Done <= *r.Total)
 }
 
@@ -318,6 +343,8 @@ func dailyEvent(line []byte) (AccountResult, bool) {
 	var e struct {
 		UID, Status, Detail                string
 		Before, After, Reward, Done, Total *int64
+		Tasks                              []AssignedTask
+		TasksPartial                       bool `json:"tasks_partial"`
 	}
 	d := json.NewDecoder(bytes.NewReader(line))
 	d.DisallowUnknownFields()
@@ -328,7 +355,7 @@ func dailyEvent(line []byte) (AccountResult, bool) {
 	if detail, ok := expected[e.Status]; !ok || (detail != e.Detail && !(e.Status == "failed" && e.Detail == "token_expired")) {
 		return AccountResult{}, false
 	}
-	r := AccountResult{UID: e.UID, Status: e.Status, Detail: e.Detail, Reward: e.Reward, Done: e.Done, Total: e.Total}
+	r := AccountResult{UID: e.UID, Status: e.Status, Detail: e.Detail, Reward: e.Reward, Done: e.Done, Total: e.Total, Tasks: e.Tasks, TasksPartial: e.TasksPartial}
 	for _, v := range []*int64{e.Before, e.After, e.Reward} {
 		if v != nil && *v < 0 {
 			return AccountResult{}, false

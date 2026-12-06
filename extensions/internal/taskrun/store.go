@@ -175,6 +175,14 @@ func validateRun(r Run) error {
 	}
 	return nil
 }
+func cloneCount(p *int64) *int64 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
 func cloneRun(r Run) Run {
 	r.ScheduledAt = append([]time.Time{}, r.ScheduledAt...)
 	r.Accounts = append([]scheduler.AccountResult{}, r.Accounts...)
@@ -196,11 +204,11 @@ func cloneRun(r Run) Run {
 			v := *a.After
 			a.After = &v
 		}
-		for _, p := range []**int64{&a.Reward, &a.Done, &a.Total} {
-			if *p != nil {
-				v := **p
-				*p = &v
-			}
+		a.Reward, a.Done, a.Total = cloneCount(a.Reward), cloneCount(a.Done), cloneCount(a.Total)
+		a.Tasks = append([]scheduler.AssignedTask(nil), a.Tasks...)
+		for j := range a.Tasks {
+			t := &a.Tasks[j]
+			t.Current, t.Target, t.Reward = cloneCount(t.Current), cloneCount(t.Target), cloneCount(t.Reward)
 		}
 	}
 	return r

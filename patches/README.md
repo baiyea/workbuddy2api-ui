@@ -213,3 +213,7 @@ identity and concurrency guarantees and the removal regressions pass without it.
 ## 0016-daily-scheduler
 
 移除 core 服务旧排程的接线与启动日志，调度器改用 extensions/internal/scheduler/daily.go，脚本根目录通过 daily.py 定位。旧辅助函数仅供冻结源码的回归测试，运行入口只接受 workbuddy_daily。新开关与历史使用同一原子持久化机制。运行 scheduler、taskrun、bridge 的竞态测试和容器重建验收。仅在基线具备同等单一运行入口和历史保护时移除。
+
+### 0017-daily-task-rows.patch
+
+在 0015 的原生读取和领取分支采集逐账号明细。保留桌面、小程序、等级和活动实际下发的项目，按任务编号合并，活动单独区分。积分仅取本轮经确认的领取回执。没有新增请求、执行入口或调度逻辑。用 scripts/check.sh 验证隔离账号、缺失字段、重复与延迟领取、持久化和页面展示。上游提供等价结构化逐项结果并通过相同测试时移除。

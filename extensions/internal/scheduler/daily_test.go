@@ -50,3 +50,17 @@ func TestDailySwitchAndClock(t *testing.T) {
 		t.Fatal("corrupt state accepted")
 	}
 }
+
+func TestDailyTaskRows(t *testing.T) {
+	base := `{"uid":"u","status":"success","detail":"daily_complete","tasks":[`
+	row := `{"id":"growth:a","name":"资料库","status":"claimed","current":0,"target":1,"reward":null}`
+	got, ok := dailyEvent([]byte(base + row + `]}`))
+	if !ok || len(got.Tasks) != 1 || *got.Tasks[0].Current != 0 || got.Tasks[0].Reward != nil {
+		t.Fatal(got)
+	}
+	for _, bad := range []string{row + "," + row, `{"id":"a","status":"claimed","reward":-1}`, `{"id":"a","status":"secret"}`} {
+		if _, ok := dailyEvent([]byte(base + bad + `]}`)); ok {
+			t.Fatal("invalid row accepted")
+		}
+	}
+}

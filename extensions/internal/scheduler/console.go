@@ -28,15 +28,26 @@ type Balance struct {
 	Value      int64     `json:"value"`
 	ObservedAt time.Time `json:"observed_at"`
 }
+type AssignedTask struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Status  string `json:"status"`
+	Current *int64 `json:"current"`
+	Target  *int64 `json:"target"`
+	Reward  *int64 `json:"reward"`
+}
+
 type AccountResult struct {
-	Done   *int64   `json:"done,omitempty"`
-	Total  *int64   `json:"total,omitempty"`
-	UID    string   `json:"uid"`
-	Status string   `json:"status"`
-	Detail string   `json:"detail"`
-	Before *Balance `json:"before"`
-	After  *Balance `json:"after"`
-	Reward *int64   `json:"reward"`
+	Tasks        []AssignedTask `json:"tasks,omitempty"`
+	TasksPartial bool           `json:"tasks_partial,omitempty"`
+	Done         *int64         `json:"done,omitempty"`
+	Total        *int64         `json:"total,omitempty"`
+	UID          string         `json:"uid"`
+	Status       string         `json:"status"`
+	Detail       string         `json:"detail"`
+	Before       *Balance       `json:"before"`
+	After        *Balance       `json:"after"`
+	Reward       *int64         `json:"reward"`
 }
 type TaskResult struct {
 	Accounts     []AccountResult `json:"accounts"`

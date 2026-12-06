@@ -32,7 +32,7 @@ function signedOut() {
  desktopPrefilled = false;
  sessionGeneration++;
  csrf = ''; activeRequest?.abort(); clearTimeout(flowTimer); flowID = undefined; history = []; conversation = newConversation(); stopTaskReads(); taskIntents.clear(); taskState={items:[],active_run:null,latest_runs:[]};taskHistory=[];taskBefore=null;taskStarting=false;taskSaving=false;taskRenderKey=undefined;
- $('messages').replaceChildren();$('task-list').hidden=true;$('task-history-body').replaceChildren();$('task-detail').hidden=true;$('task-accounts').textContent='';$('task-log').textContent=''; $('api-key').value = ''; $('api-key').type = 'password'; $('admin-key').value = ''; $('console-view').hidden = true; $('login-view').hidden = false;
+ $('messages').replaceChildren();$('task-list').hidden=true;$('task-history-body').replaceChildren();$('task-detail').hidden=true;$('assigned-latest').replaceChildren();$('assigned-detail').replaceChildren();$('assigned-panel').hidden=false;$('task-accounts').textContent='';$('task-log').textContent=''; $('api-key').value = ''; $('api-key').type = 'password'; $('admin-key').value = ''; $('console-view').hidden = true; $('login-view').hidden = false;
  protocol='openai';$('prompt').value='';$('max-tokens').value='1024';$('usage').textContent='用量将在上游返回后显示';renderAccess();
 }
 async function signedIn(session) {
@@ -135,7 +135,7 @@ function createTaskRequestID(){
  if(typeof crypto.randomUUID==='function')return crypto.randomUUID();
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
 }
-function cancelTaskDetail(hide=false){detailGeneration++;detailController?.abort();detailController=undefined;if(hide){selectedTaskRun=undefined;$('task-detail').hidden=true;}}
+function cancelTaskDetail(hide=false){detailGeneration++;detailController?.abort();detailController=undefined;if(hide){$('assigned-panel').hidden=false;selectedTaskRun=undefined;$('task-detail').hidden=true;}}
 function stopTaskReads(hideDetail=false){clearTimeout(taskPollTimer);taskPollTimer=undefined;stateGeneration++;historyGeneration++;historyLoading=false;for(const controller of taskReads)controller.abort();taskReads.clear();cancelTaskDetail(hideDetail);}
 async function taskJSON(path){
  const controller=new AbortController();taskReads.add(controller);
@@ -186,6 +186,7 @@ function renderTasks(){
  const key=JSON.stringify([task,latest,taskStarting,taskSaving,taskIntents.has(dailyID)]);
  if(key===taskRenderKey)return;
  taskRenderKey=key;
+ renderAssigned($('assigned-latest'),latest);
  $('task-list').hidden=!task;
  if(!task)return;
  const toggle=$('task-enabled'),run=$('task-run');
@@ -256,12 +257,62 @@ function accountResult(account, daily){
  if(account.before||account.after)lines.push(`${formatBalance(account.before)} → ${formatBalance(account.after)}`);
  return lines.join('\n');
 }
+const assignedStates={claimed:'已领取',completed:'已完成',accepted:'已接取',available:'可接取',
+ not_accepted:'未接取',locked:'未解锁',pending:'待处理'};
+function taskNode(tag,text,className){
+ const el=document.createElement(tag);
+ if(text!=null)el.textContent=text;
+ if(className)el.className=className;
+ return el;
+}
+function renderAssigned(target,run){
+ const accounts=run?.accounts||[];
+ target.replaceChildren();
+ if(!accounts.length){
+  const text=!run?'暂无执行记录，账号任务清单未确认。':run.status==='running'?'等待上游返回账号任务…':'本轮未返回账号任务清单。';
+  target.append(taskNode('p',text,'task-note small'));
+ }
+ for(const account of accounts){
+  const block=taskNode('section',null,'assigned-group');
+  const heading=taskNode('h3',account.uid);
+  heading.append(taskNode('span','本轮已确认到账 '+(account.reward==null?'未确认':account.reward+' 积分'),'assigned-total'));
+  block.append(heading);
+  const tasks=account.tasks||[];
+  if(!tasks.length){
+   block.append(taskNode('p',(dailyDetails[account.detail]||'本轮无明细')+' · 任务清单未确认','task-note small'));
+  }else{
+   if(account.tasks_partial)block.append(taskNode('p','部分清单未确认，以下仅显示已收到的项目。','task-note small'));
+   const table=taskNode('table',null,'assigned-table');
+   table.setAttribute('aria-label',account.uid+' 的任务');
+   const head=taskNode('thead'),header=taskNode('tr'),body=taskNode('tbody');
+   for(const title of ['任务','完成状态','进度','本轮到账']){
+    const th=taskNode('th',title);th.scope='col';header.append(th);
+   }
+   head.append(header);
+   for(const item of tasks){
+    const tr=taskNode('tr');
+    const name=taskNode('th',item.name||'名称未确认');name.scope='row';
+    if(item.id&&(!item.name||item.id.includes(':')))name.append(taskNode('small',item.id.replace(/^growth:/,'')));
+    const status=Object.hasOwn(assignedStates,item.status)?assignedStates[item.status]:'未确认';
+    const progress=item.current==null&&item.target==null?'未确认':`${item.current??'未确认'} / ${item.target??'未确认'}`;
+    const reward=item.reward==null?'未确认':item.reward+' 积分';
+    tr.append(name,taskNode('td',status),taskNode('td',progress),taskNode('td',reward,item.reward==null?'':'confirmed-credit'));
+    body.append(tr);
+   }
+   table.append(head,body);block.append(table);
+  }
+  target.append(block);
+ }
+}
 function renderTaskDetail(run,scroll=true){
  selectedTaskRun=run.id;
  $('task-detail').hidden=false;$('task-detail-title').textContent=`${taskNames[run.task_id]||run.task_id} · ${formatRunStatus(run.status)}`;
  const finish=run.status==='interrupted'?`观察时间：${formatTaskTime(run.finished_at)}（不代表真实业务结束）`:`结束时间：${formatTaskTime(run.finished_at)}`;
  $('task-detail-meta').textContent=run.status==='running'?`开始时间：${formatTaskTime(run.started_at)} · 执行中，进度自动刷新`:`开始时间：${formatTaskTime(run.started_at)} · ${finish} · 耗时：${run.duration_ms===null||run.duration_ms===undefined?'未知':run.duration_ms+' ms'}`;
  const daily=run.task_id===dailyID;
+ $('assigned-panel').hidden=true;
+ $('assigned-detail').replaceChildren();
+ if(daily&&run.accounts?.length)renderAssigned($('assigned-detail'),run);
  const empty=run.status==='running'?'等待上游返回账号结果…':daily&&run.status==='skipped'?'没有符合条件的账号，本轮已跳过。':'没有账号结果，奖励未确认。';
  $('task-accounts').textContent=(run.accounts||[]).map(account=>accountResult(account,daily)).join('\n\n')||empty;
  $('task-log').textContent=run.log||'没有日志摘要。';$('task-log-truncated').hidden=!run.log_truncated;if(scroll)$('task-detail').scrollIntoView({block:'nearest'});

@@ -775,3 +775,21 @@ test('navigation includes logout and the footer retains attribution beside the p
   assert.match(footer.replace(/<[^>]+>/g,''),/WorkBuddy2API.*Frontend design and development by New API contributors\./s);
   assert.match(footer,/<span>7863<\/span>\s*$/);
 });
+
+test('latest assigned tasks and historical details show only per-account receipts', () => {
+  const {ctx,get}=taskFixture(()=>new Promise(()=>{}));
+  const text=e=>[e.textContent,...e.children.map(text)].join(' ');
+  ctx.run={id:'a',task_id:'workbuddy_daily',status:'success',accounts:[
+    {uid:'one',tasks:[{name:'<img>',id:'growth:a',status:'claimed',current:0,target:3,reward:0}]},
+    {uid:'two',reward:111,tasks:[{name:'资料库',id:'growth:b',status:'completed',target:4,reward:null}]},
+    {uid:'old',reward:222}
+  ]};
+  vm.runInContext("taskState.latest_runs=[run];renderTasks();renderTaskDetail(run)",ctx);
+  for(const id of ['assigned-latest','assigned-detail']){
+    const groups=get(id).children.map(text);
+    assert.match(groups[0],/one.*<img>.*已领取.*0 \/ 3.*0 积分/);
+    assert.match(groups[1],/two.*资料库.*已完成.*未确认 \/ 4.*未确认/);
+    assert.match(groups[2],/old.*未确认/);
+    assert.doesNotMatch(groups[0],/资料库/);
+  }
+});
