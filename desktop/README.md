@@ -54,16 +54,15 @@ macOS 包内应用为 `wb2api-desktop.app`。直接运行底层 `tauri build` �
 
 ## GitHub Releases 自动发布
 
-[Desktop Release 工作流](../.github/workflows/desktop-release.yml) 在推送版本标签后，分别在 Windows 和两种架构的 macOS runner 上测试、准备运行环境并打包。三个目标全部成功后，才发布同一个 GitHub Release；不构建 Docker 镜像，也不部署服务器。
+获得桌面发布授权后，从 `main` 开分支，选择尚未使用的版本号。运行以下命令同步桌面清单和锁文件中的应用版本，再按 [PR 指南](../docs/github-pr.md) 提交和合并。
 
-先提交并推送桌面代码、锁文件和工作流，再给要发布的提交打标签。例如：
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
+```powershell
+python desktop/scripts/release_version.py --tag v0.3.0
 ```
 
-标签是该次构建版本号的唯一来源。CI 自动同步构建目录中的 Tauri、Cargo、npm 清单及锁文件里的应用版本，不回写仓库，也不更新依赖版本。支持 `vX.Y.Z`，以及 `vX.Y.Z-alpha.N`、`vX.Y.Z-beta.N`、`vX.Y.Z-rc.N`；后面三种自动标为预发布。数字不得带多余前导零，范围为 0–65535。
+[CI](../.github/workflows/ci.yml) 比较一次推送前后 `desktop/tauri.conf.json` 的 `version`。只有 `main` 上该字段变更且 **CI gate** 通过，才调用 [Desktop Release](../.github/workflows/desktop-release.yml)。三个平台各自测试并生成安装包，汇总任务确认附件齐全后，在本次通过检查的提交上创建 `v<version>` 标签并公开 Release。PR 只检查，手动运行 CI、仅改其他字段或缺少比较提交时均跳过发布。
+
+也可在获授权且通过复验的提交上推送新的 `v*` 标签，直接触发同一打包流程。两种入口按标签串行执行，构建时按标签同步 Tauri、Cargo、npm 的应用版本。支持 `vX.Y.Z` 和预发布 `vX.Y.Z-alpha.N`、`vX.Y.Z-beta.N`、`vX.Y.Z-rc.N`。数字范围为 0–65535，不能带多余前导零。
 
 例如推送 `v0.1.0` 后，Release 附件为：
 
@@ -76,7 +75,7 @@ git push origin v0.1.0
 
 工作流使用仓库自带的 `GITHUB_TOKEN`，只有汇总发布 job 获得 `contents: write` 权限，无需配置个人访问令牌。仓库需允许 GitHub Actions 运行相关官方 Actions。runner 架构依据 [GitHub 官方列表](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)，固定使用 `windows-2022`、`macos-15`（arm64）、`macos-15-intel`。
 
-构建或测试失败时不发布。附件先上传到草稿，上传成功再公开；上传阶段失败留下的草稿可通过重跑失败 job 补齐。已公开的同版本 Release 不覆盖，请使用新标签。CI 会生成发布说明，但不会修改既有公开版本。
+仓库规则需允许发布任务创建版本标签。标签指向其他提交时发布失败。附件先上传到草稿，公开前再次核对远端标签指向。失败后在原运行中选择 **Re-run failed jobs**，同一提交可续用标签和草稿。安装包缓存过期后需重跑全部任务。已公开的 Release 不覆盖。
 
 当前工作流延续本地构建的签名状态：没有配置 Windows 代码签名或 Apple Developer ID 签名、公证，系统可能拦截或提示无法验证开发者。CI 的原生运行测试不等于安装器、托盘交互及真实账号的端到端验收。
 
