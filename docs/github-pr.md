@@ -13,7 +13,8 @@ flowchart TD
     F --> G{"main 的合并提交复验通过？"}
     G -->|否| H["暂停发布，提交修复或撤回 PR"]
     G -->|是，桌面版本变更已获授权| I["自动打包、创建标签并发布桌面 Release"]
-    G -->|是，已获镜像发布授权| K["执行镜像发布脚本"]
+    G -->|是，桌面版本变更或手动选择发布镜像| K["推送并回拉阿里云镜像"]
+    K --> L["下载验证后的 Compose，单独提交标签更新 PR"]
 ```
 
 ## 开发与审查
@@ -78,5 +79,20 @@ flowchart TD
 ## 发布授权
 
 - **桌面**。修改 `desktop/tauri.conf.json` 的 `version` 时，在更新 `main` 前取得桌面发布授权。直接推送或合并 PR 都会触发 `main` 的 `push` 事件。CI 检测到版本变更且 **CI gate** 通过后自动打包、打标签并公开 GitHub Release，无需另建发布 PR。核对发布提交、附件、SHA-256 和对应平台实测。 [Desktop Release](../desktop/README.md#github-releases-自动发布)
-- **Docker**。核对已提交的构建输入和测试结果，获得镜像发布授权后按发布脚本执行。两个 `linux/amd64` 镜像使用同一新时间戳，隔离验收通过后推送，回拉验证后更新 Compose 标签。 [构建与发布](../AGENTS.md#构建与发布)
+- **Docker**。桌面版本变更进入 `main` 前一并取得镜像发布授权。也可单独手动发布镜像。 [本地发布入口](../AGENTS.md#构建与发布)
 - Git 推送、桌面发布、镜像发布、实际部署和服务重启各自需要相应授权。PR CI 只读，不携带发布密钥，发布流程从已验证提交重新构建。
+
+## GitHub Actions 发布阿里云镜像
+
+### 一次性配置
+
+1. 在 [阿里云容器镜像服务](https://cr.console.aliyun.com/) 选择杭州和现有 `cateyes/go` 所在实例，进入 **仓库管理 → 访问凭证**。确认镜像仓库登录名有该仓库的推送和拉取权限，使用对应的 Registry 固定密码。重置密码会影响使用旧密码的客户端。 [阿里云凭证说明](https://help.aliyun.com/zh/acr/user-guide/use-a-container-registry-personal-edition-instance-to-push-and-pull-images)
+2. 在 [Settings → Environments](https://github.com/baiyea/workbuddy2api-ui/settings/environments) 创建或打开 `aliyun-acr`。在 **Deployment branches and tags** 选择 **Selected branches and tags**，只添加 **Branch → main**。
+3. 在该环境的 **Environment secrets → Add environment secret** 中分别保存 `ALIYUN_REGISTRY_USER`（镜像仓库登录名）和 `ALIYUN_REGISTRY_PASSWORD`（Registry 固定密码）。发布目标固定为 `registry.cn-hangzhou.aliyuncs.com/cateyes/go`。无需设置 Variables、AccessKey 或修改 Compose。 [GitHub 环境说明](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+
+### 触发与交付
+
+- 自动发布随 `main` 的桌面版本变更触发，包括预发布。**CI gate** 通过后，桌面安装包和镜像独立发布。仅推送桌面标签、普通代码变更、Compose 标签更新及 PR 检查均不触发镜像发布。
+- 手动发布进入 [Actions → CI → Run workflow](https://github.com/baiyea/workbuddy2api-ui/actions/workflows/ci.yml)，选择 `main`，勾选 `publish_images` 并运行。默认只做全量检查。手动发镜像无需更改桌面版本。
+- **Publish Aliyun images** 串行执行。该任务临时登录 Registry，运行 `scripts/release.sh`，对同一时间戳的 core 和 webui 执行 `linux/amd64` 构建、双 SDK 隔离验收、推送和回拉镜像 ID 核对。标签已被占用或查验失败即停止。部分推送失败时保留远端标签，查明原因后重跑失败任务，使用新时间戳。
+- 成功后，在运行的 **Summary** 核对源码 SHA 和两条镜像引用，从 **Artifacts** 下载 `aliyun-compose-<时间戳>`。从最新 `main` 开分支，只更新 `docker-compose.yml` 的两行镜像标签并提交 PR。核对该版本仍适合发布，避免旧运行覆盖更新的镜像。CI 不直接写入仓库，也不启动服务器。

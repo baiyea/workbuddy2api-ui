@@ -54,7 +54,7 @@ macOS 包内应用为 `wb2api-desktop.app`。直接运行底层 `tauri build` �
 
 ## GitHub Releases 自动发布
 
-自动发版由 GitHub Actions 监听 `main` 的 `push` 事件，无需创建发布 PR 或手动打标签。获得桌面发布授权后，选择尚未使用的版本号，用以下命令同步桌面清单和锁文件中的应用版本。
+GitHub Actions 监听 `main` 的 `push` 事件。版本变更会同时触发桌面与[阿里云镜像发布](../docs/github-pr.md#github-actions-发布阿里云镜像)，无需另建发布 PR 或手动打标签。取得两项发布授权后，选择尚未使用的版本号，用以下命令同步桌面清单和锁文件中的应用版本。
 
 ```powershell
 python desktop/scripts/release_version.py --tag v0.3.0

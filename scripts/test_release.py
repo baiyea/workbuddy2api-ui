@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -71,6 +72,48 @@ class ReleaseTests(unittest.TestCase):
                                 cwd="/tmp", capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("timestamp", result.stdout)
+
+    def test_ci_login_is_isolated_and_cleans_up_on_success_and_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def stub(name, script):
+                path = root / name
+                path.write_text("#!/bin/bash\nset -eu\n" + script)
+                path.chmod(0o700)
+
+            stub("docker", """
+test "$*" = "login registry.cn-hangzhou.aliyuncs.com --username test-user --password-stdin"
+test "$(cat)" = 'test-secret'
+test -z "${ALIYUN_REGISTRY_PASSWORD+x}"
+test -d "$DOCKER_CONFIG"
+touch "$DOCKER_CONFIG/config.json"
+echo "$DOCKER_CONFIG" > login
+exit "$LOGIN_STATUS"
+""")
+            stub("python3", """
+test -z "${ALIYUN_REGISTRY_PASSWORD+x}${ALIYUN_REGISTRY_USER+x}"
+test -f "$DOCKER_CONFIG/config.json"
+test "$2" = "1789519600"
+touch publish
+exit "$PUBLISH_STATUS"
+""")
+            for password, login, publish in [("", 0, 0), ("test-secret", 1, 0),
+                                             ("test-secret", 0, 1), ("test-secret", 0, 0)]:
+                with self.subTest(login=login, publish=publish, missing=not password):
+                    env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
+                               ALIYUN_REGISTRY_USER="test-user", ALIYUN_REGISTRY_PASSWORD=password,
+                               LOGIN_STATUS=str(login), PUBLISH_STATUS=str(publish))
+                    result = subprocess.run(["bash", str(ROOT / "scripts/release.sh"), "--aliyun-login", STAMP],
+                                            cwd=root, env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, bool(password) and login == publish == 0)
+                    self.assertNotIn("test-secret", result.stdout + result.stderr)
+                    self.assertEqual((root / "publish").exists(), bool(password) and login == 0)
+                    self.assertEqual((root / "login").exists(), bool(password))
+                    if password:
+                        self.assertFalse(Path((root / "login").read_text().strip()).exists())
+                        (root / "login").unlink()
+                    (root / "publish").unlink(missing_ok=True)
 
     def test_invalid_timestamp_stops_before_external_commands(self):
         release = self.load_release()
