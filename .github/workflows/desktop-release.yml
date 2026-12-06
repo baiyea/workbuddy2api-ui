@@ -163,5 +163,13 @@ jobs:
               "${flags[@]}"
           fi
           gh release upload "$RELEASE_TAG" dist/* --clobber
+          # Keep maintenance releases on older lines from replacing Latest.
+          published=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))')
+          newest=$(printf '%s\n' "$published" "$RELEASE_TAG" | sort -V | tail -n 1)
+          latest=()
+          if [[ "$RELEASE_TAG" == *-* || "$RELEASE_TAG" != "$newest" ]]; then
+            latest+=(--latest=false)
+          fi
           verify_tag
-          gh release edit "$RELEASE_TAG" --draft=false
+          gh release edit "$RELEASE_TAG" --draft=false "${latest[@]}"
