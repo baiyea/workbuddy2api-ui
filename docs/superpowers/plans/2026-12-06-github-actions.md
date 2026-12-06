@@ -28,7 +28,13 @@
 - [x] 新建 `docs/github-pr.md` 和 `.github/pull_request_template.md`，从 `AGENTS.md` 链接指南。给出分支、审查、发布授权、必需检查设置和远端负向验收步骤。
 - [x] 核对相对链接和 `git diff --check main`。运行本机可用检查，记录未测平台与阻碍，提交文档并审查整个分支。
 
+## 本地验证（`0a9378b`）
+
+- Ubuntu 24.04（Go 1.26.0、Python 3.12.3、Node 24.14.0）按 Linux 工作流步骤执行。三个 Python 套件分别通过 65、15、11 项，`scripts/check.sh` 和 Compose 配置校验通过。本地模拟通过 scope/gate 正负向检查，注入失败时 gate 返回非零。
+- Docker 隔离容器的完整 mock 验收通过，Anthropic 和 OpenAI Responses 的 SDK 网关检查均通过。初始历史状态核对移到聊天请求前，末尾计数和凭据断言保持原样并通过。
+- Windows x64 使用新准备的运行时（Rust 1.93.1、Go 1.27.2），`cargo fmt`、`clippy`、全目标测试和显式运行的 `runtime` 集成测试通过。
+
 ## 待验收
 
-- [ ] Docker 隔离容器与 SDK 网关验收。
+- [ ] macOS 原生运行、桌面安装包和真实上游验收。
 - [ ] GitHub Actions 首次启用、三平台运行、过时运行取消、矩阵失败传播和 `main` 合并规则。步骤见 [PR 指南](../../github-pr.md#启用-main-合并规则并验证)。
