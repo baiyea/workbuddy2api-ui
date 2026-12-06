@@ -206,6 +206,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: aliyun-acr
+    outputs:
+      stamp: ${{ steps.images.outputs.stamp }}
+      compose_sha256: ${{ steps.images.outputs.compose_sha256 }}
     concurrency:
       group: aliyun-acr-image-pair
       cancel-in-progress: false
@@ -238,7 +241,9 @@ jobs:
         run: |
           stamp=$(date +%s)
           bash scripts/release.sh --aliyun-login "$stamp"
+          digest=$(sha256sum docker-compose.yml | cut -d ' ' -f 1)
           echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
+          echo "compose_sha256=$digest" >> "$GITHUB_OUTPUT"
       - name: Record verified image references
         run: |
           {
@@ -252,3 +257,37 @@ jobs:
           name: aliyun-compose-${{ steps.images.outputs.stamp }}
           path: docker-compose.yml
           if-no-files-found: error
+
+  update-compose:
+    name: Update Compose via PR
+    needs: publish-images
+    if: >-
+      !cancelled() && needs.publish-images.result == 'success' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    environment: compose-pr
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        with:
+          client-id: ${{ vars.COMPOSE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.COMPOSE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Propose verified labels and squash after CI gate
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          IMAGE_STAMP: ${{ needs.publish-images.outputs.stamp }}
+          COMPOSE_SHA256: ${{ needs.publish-images.outputs.compose_sha256 }}
+        run: python3 scripts/compose_pr.py

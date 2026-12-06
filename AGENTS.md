@@ -185,7 +185,7 @@ docker compose -f docker-compose.yml -f deploy/compose.config.yml up -d
 
 ## 构建与发布
 
-GitHub Actions 在 `main` 桌面版本变更且 CI gate 通过后自动发布桌面包和镜像，合并前须取得两项授权。手动运行 CI 可勾选 `publish_images` 只发镜像。环境密钥、验收和 Compose 标签更新 PR 见 [GitHub Actions 发布阿里云镜像](docs/github-pr.md#github-actions-发布阿里云镜像)。下文为本地入口。
+GitHub Actions 在 `main` 桌面版本变更且 CI gate 通过后自动发布桌面包和镜像，合并前须取得两项授权。手动运行 CI 可勾选 `publish_images` 只发镜像。镜像发布包括回拉验证后的 Compose 标签 PR 和通过 CI 后的自动 Squash 合并。GitHub App 仅在独立后续任务中使用，标签 PR 和合并复验均不再次发布。配置和重试见 [GitHub Actions 发布阿里云镜像](docs/github-pr.md#github-actions-发布阿里云镜像)。下文为本地入口。
 
 仅构建本地镜像、不启动服务：
 
