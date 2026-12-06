@@ -125,7 +125,7 @@ $('refresh').addEventListener('click',async()=>{await refreshStatus();await refr
 setInterval(()=>{if(csrf&&!document.hidden)refreshStatus();},15000);
 
 const dailyID='workbuddy_daily';
-const taskNames={workbuddy_daily:'WorkBuddy-Daily',checkin:'签到',travel:'猫猫旅行',activity:'活跃上报',keepalive:'Token 保活',school:'开学季',cat:'夜猫子'};
+const taskNames={workbuddy_daily:'每日签到与任务',checkin:'签到',travel:'猫猫旅行',activity:'活跃上报',keepalive:'Token 保活',school:'开学季',cat:'夜猫子'};
 const runStatuses={running:'运行中',success:'成功',partial_failure:'部分失败',failed:'失败',skipped:'已跳过',interrupted:'已中断（结果未确认）',unknown:'结果未确认'};
 function formatTaskReward(value){return value===null||value===undefined?'未确认':String(value);}
 function formatTaskAvailability(task){return task.enabled===false?'已禁用':task.enabled===true?'已启用':'状态未知';}
@@ -205,7 +205,7 @@ async function toggleDailyTask(){
  const task=dailyTask();
  if(taskSaving||taskStarting||typeof task?.enabled!=='boolean')return;
  const enabled=!task.enabled;
- if(enabled&&!confirm('启用 WorkBuddy-Daily 后，将按页面时间自动运行国内及国际可用账号。上游可能发起真实对话、消耗额度或能量、创建云端会话及分享技能。确认启用？'))return;
+ if(enabled&&!confirm('启用“每日签到与任务”后，将按页面时间自动运行国内及国际可用账号。上游可能发起真实对话、消耗额度或能量、创建云端会话及分享技能。确认启用？'))return;
  const generation=sessionGeneration;
  taskSaving=true;renderTasks();notice('');
  try{
