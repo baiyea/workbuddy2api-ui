@@ -118,6 +118,7 @@ func NewServer(cfg Config) (http.Handler, error) {
 		{"POST /admin/oauth/{id}/poll", "GET", "/internal/v1/oauth/{id}"},
 		{"POST /admin/oauth/{id}/region", "POST", "/internal/v1/oauth/{id}/region"},
 		{"GET /admin/tasks", "GET", "/internal/v1/tasks"},
+		{"GET /admin/tasks/day", "GET", "/internal/v1/tasks/day"},
 		{"GET /admin/tasks/snapshot", "GET", "/internal/v1/tasks/snapshot"},
 		{"POST /admin/tasks/workbuddy_daily/runs", "POST", "/internal/v1/tasks/workbuddy_daily/runs"},
 		{"POST /admin/tasks/workbuddy_daily/enabled", "POST", "/internal/v1/tasks/workbuddy_daily/enabled"},

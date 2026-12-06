@@ -815,14 +815,17 @@ test('explicit refresh queries current accounts while disabled and poll cannot r
    if(url==='/admin/session')return new Promise(()=>{});
    urls.push(url);
    assert.equal(options.method||'GET','GET');
-   const data=url.endsWith('snapshot')?{accounts:[{uid:'one',tasks:[{id:'sign',name:'签到',status:'completed',streak_days:68,reward:100}]},{uid:'two',tasks:[{id:'x',name:'资料库',current:0,target:1}]}]}:{items:[{id:'workbuddy_daily',enabled:false}],latest_runs:[]};
+   const data=url.includes('tasks/day?')?{date:url.split('=')[1],items:[]}:url.endsWith('snapshot')?{observed_at:new Date().toISOString(),accounts:[{uid:'one',tasks:[{id:'sign',name:'签到',status:'completed',streak_days:68,reward:100}]},{uid:'two',tasks:[{id:'x',name:'资料库',current:0,target:1}]}]}:{items:[{id:'workbuddy_daily',enabled:false}],latest_runs:[]};
    return {ok:true,status:200,json:async()=>data};
  });
  await vm.runInContext("taskState.items[0].enabled=false;refreshTasks()",ctx);
  await vm.runInContext("loadTaskState(false)",ctx);
  const text=e=>[e.textContent,...e.children.map(text)].join(' ');
  const out=text(get('assigned-current'));
- assert.match(out,/one.*签到.*68.*100 积分.*two.*资料库.*未确认.*0 \/ 1.*未确认/);
+ assert.match(out,/签到.*68.*100 积分/);
+ assert.doesNotMatch(out,/资料库/);
+ get('day-account').value='two'; get('day-account').handlers.change();
+ assert.match(text(get('assigned-current')),/资料库.*未确认.*0 \/ 1.*未确认/);
  assert.doesNotMatch(out,/本轮/);
  assert.equal(urls.filter(x=>x.endsWith('snapshot')).length,1);
  assert.equal(get('task-run').disabled,true);
@@ -842,4 +845,40 @@ test('cancelling a snapshot discards late results and duplicate clicks do not is
  await pending;
  assert.equal(get('assigned-current').children.length,0);
  assert.equal(get('task-refresh').disabled,false);
+});
+
+test('day view keeps Beijing dates, independent task identifiers, accounts and receipts',()=>{
+ const {ctx}=taskFixture(()=>new Promise(()=>{}));
+ const run=(id,started_at,tasks)=>({id,task_id:'workbuddy_daily',started_at,accounts:[{uid:'A',tasks,reward:500},{uid:'B',tasks:[{id:'other'}]}]});
+ const first=run('1','2026-12-05T16:00:00Z',[{id:'x',current:0,target:3,reward:0,status:'accepted'}]);
+ ctx.runs=[run('before','2026-12-05T15:59:00Z',[{id:'past'}]),first,first,run('2','2026-12-06T02:00:00Z',[{id:'x',status:'completed',current:3,target:3,reward:100},{id:'y',reward:0}])];
+ ctx.snap={observed_at:'2026-12-06T03:00:00Z',accounts:[{uid:'A',tasks:[{id:'x',reward:100},{id:'z',status:'claimed'}]}]};
+ const view=vm.runInContext("accountDay('A','2026-12-06',runs,snap)",ctx);
+ assert.equal(view.events.length,3);
+ assert.equal(view.rows.size,3);
+ assert.equal(view.rows.get('x').status,'completed');
+ assert.equal(view.rows.get('x').current,3);
+ assert.equal(view.rows.get('x').reward,100);
+ assert.equal(view.rows.get('y').reward,0);
+ assert.equal(view.rows.get('z').reward,undefined);
+ assert.equal(view.events[0].tasks.get('x').current,0);
+ assert.equal(vm.runInContext("accountDay('B','2026-12-07',runs,snap).rows.size",ctx),0);
+});
+
+test('past dates only read local history and discard out-of-order responses',async()=>{
+ const requests=[];
+ const {ctx,get}=taskFixture(url=>new Promise(resolve=>{
+  if(url==='/admin/session')return;
+  assert.ok(url.startsWith('/admin/tasks/day?date='));
+  requests.push(uid=>resolve({ok:true,json:async()=>({date:url.slice(-10),items:[],uids:[uid]})}));
+ }));
+ const older=vm.runInContext("changeDay('2020-01-01')",ctx);
+ const newer=vm.runInContext("changeDay('2020-01-02')",ctx);
+ requests[1]('kept');await newer;
+ requests[0]('stale');await older;
+ assert.equal(get('day-account').value,'kept');
+ const refresh=vm.runInContext("refreshTasks()",ctx);
+ requests[2]('kept');await refresh;
+ assert.equal(get('day-date').value,'2020-01-02');
+ assert.equal(requests.length,3);
 });

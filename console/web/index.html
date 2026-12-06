@@ -57,7 +57,7 @@
     <p id="task-progress" class="small" hidden></p>
    </article>
    <div class="task-jumps"><a href="#assigned-panel">执行清单 ↓</a><a href="#execution-history">执行记录 ↓</a></div>
-   <details class="panel task-catalog" open>
+   <details class="panel task-catalog">
     <summary>任务清单</summary>
     <p class="small">获取积分的常见任务及相关活动。实际下发项目和奖励取决于账号、解锁进度及活动规则。切换地区只影响此清单。</p>
     <fieldset>
@@ -172,16 +172,26 @@
     </fieldset>
    </details>
    <article class="panel assigned-panel" id="assigned-panel">
-    <div class="task-card-heading"><h2>执行清单</h2><button id="snapshot-refresh" class="secondary">↻ 查询最新状态</button></div>
-    <p class="small task-note">刷新只查询账号，不启用或执行任务。签到显示今日已获积分，其他项目只显示上游明确确认的到账金额。</p>
+    <div class="task-card-heading"><h2>执行清单</h2><span class="muted small">按账号查看每天的任务</span></div>
+    <div class="day-tools">
+     <label>账号<select id="day-account"></select></label>
+     <label>日期（北京时间）<input id="day-date" type="date" required></label>
+     <div><button id="day-today" class="secondary">今天</button><button id="day-yesterday" class="secondary">昨天</button></div>
+     <button id="snapshot-refresh" class="secondary">↻ 刷新任务</button>
+    </div>
+    <p id="day-status" role="status" class="small task-note"></p>
     <p id="snapshot-status" role="status" class="small task-note">点击“刷新任务”查询当前状态。</p>
     <details class="execution-scope" id="execution-scope">
      <summary>WorkBuddy-Daily 可执行项目</summary>
      <p class="small task-note">上游根据账号、活动和解锁情况决定执行或跳过。需手动完成的项目见上方任务清单。</p>
     </details>
+    <div class="day-count" id="day-count"></div>
+    <p class="small task-note">各列取当天最近一次明确回执。签到查询显示当日已获积分，与各轮到账不相加。展开任务可对照每轮变化。</p>
     <div id="assigned-current"></div>
    </article>
-   <div id="execution-history" class="section-title"><h2>执行记录</h2><span class="muted small">按轮次记录，含旧任务历史</span></div>
+   <div id="execution-history" class="section-title"><h2>执行记录</h2><span class="muted small" id="round-count"></span></div>
+   <div class="panel day-rounds" id="day-rounds"></div>
+   <details class="panel execution-scope" id="all-records"><summary>全部执行记录 · 所有账号及旧任务</summary>
    <details id="latest-record" class="panel execution-scope" hidden>
     <summary id="execution-round">最近一轮</summary>
     <p class="small task-note">这里显示执行当时保存的步骤、任务状态和本轮到账积分。缺少回执的字段显示“未确认”。</p>
@@ -189,6 +199,7 @@
    </details>
    <article id="task-detail" class="panel task-detail" hidden><div class="section-title"><h2 id="task-detail-title">执行详情</h2><button id="task-detail-close" class="quiet">关闭</button></div><p id="task-detail-meta" class="muted small"></p><pre id="task-accounts" class="task-accounts"></pre><div id="assigned-detail"></div><h3>脱敏日志摘要</h3><pre id="task-log" class="task-log"></pre><p id="task-log-truncated" class="muted small" hidden>日志已按服务端上限截断。</p></article>
    <div class="panel table-wrap"><table><thead><tr><th>任务</th><th>状态</th><th>开始时间</th><th>来源</th><th>操作</th></tr></thead><tbody id="task-history-body"></tbody></table><p id="task-history-empty" class="empty">还没有任务记录。</p></div><button id="task-more" class="secondary task-more" hidden>加载更早记录</button>
+   </details>
   </section>
   <section class="page" data-page="chat" hidden><div class="page-heading"><div><p class="eyebrow">PLAYGROUND</p><h1>让模型回答一个问题</h1><p class="muted">真实请求经过同一账号池。对话只保留在当前页面，刷新即清空。</p></div><button id="clear-chat" class="secondary">清空对话</button></div>
    <div class="panel chat-panel"><div class="protocol-row"><div class="protocol-switch" role="group" aria-label="对话协议"><button id="chat-openai" data-protocol="openai" aria-pressed="true">OpenAI</button><button id="chat-anthropic" data-protocol="anthropic" aria-pressed="false">Anthropic · Beta 测试</button></div><span class="muted small">切换协议会清空当前对话</span></div>

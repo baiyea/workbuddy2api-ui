@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"sync"
@@ -71,6 +72,7 @@ func New(ctx context.Context, cfg Config) http.Handler {
 	h.mux.HandleFunc("POST /internal/v1/oauth/{id}/region", h.withOwner(h.completeRegion))
 	h.mux.HandleFunc("DELETE /internal/v1/owners/{owner}/flows", h.withOwner(h.cancelOwner))
 	h.mux.HandleFunc("GET /internal/v1/tasks", h.listTasks)
+	h.mux.HandleFunc("GET /internal/v1/tasks/day", h.taskDay)
 	h.mux.HandleFunc("GET /internal/v1/tasks/snapshot", h.snapshotTasks)
 	h.mux.HandleFunc("POST /internal/v1/tasks/"+scheduler.DailyID+"/enabled", h.setDailyEnabled)
 	h.mux.HandleFunc("POST /internal/v1/tasks/{id}/runs", h.startTask)
@@ -397,4 +399,18 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, out any) bool {
 		return false
 	}
 	return true
+}
+
+func (h *handler) taskDay(w http.ResponseWriter, r *http.Request) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	start, parseErr := time.ParseInLocation(time.DateOnly, q.Get("date"), time.FixedZone("CST", 8*3600))
+	if err != nil || parseErr != nil || len(q) != 1 || len(q["date"]) != 1 || start.After(time.Now()) {
+		bridgeError(w, 400, "日期参数无效")
+		return
+	}
+	if h.taskUnavailable(w, h.cfg.History != nil) {
+		return
+	}
+	items, uids := h.cfg.History.Day(start)
+	writeJSON(w, 200, map[string]any{"date": q.Get("date"), "items": items, "uids": uids})
 }

@@ -334,3 +334,25 @@ func TestAssignedTasksPersistWithoutAliases(t *testing.T) {
 		}
 	}
 }
+
+func TestDayIncludesAllRoundsAndBounds(t *testing.T) {
+	start := time.Date(2026, 12, 6, 0, 0, 0, 0, time.FixedZone("Beijing", 8*3600))
+	s := &Store{}
+	for i := -1; i <= 24; i++ {
+		r := completedRun(fmt.Sprint(i), start.UTC().Add(time.Duration(i)*time.Hour))
+		r.Log = "private"
+		r.Accounts = []scheduler.AccountResult{{UID: "user"}}
+		if i < 0 {
+			r.Accounts[0].UID = "removed"
+		}
+		s.runs = append(s.runs, r)
+	}
+	items, uids := s.Day(start)
+	if len(items) != 24 || items[0].ID != "0" || items[23].ID != "23" || items[0].Log != "" || len(uids) != 2 {
+		t.Fatal(len(items), uids)
+	}
+	items[0].Accounts[0].UID = "other"
+	if s.runs[1].Accounts[0].UID != "user" {
+		t.Fatal("changed history")
+	}
+}

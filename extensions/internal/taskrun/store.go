@@ -327,3 +327,25 @@ func (s *Store) Page(before string, limit int) ([]Run, string, error) {
 	}
 	return out, next, nil
 }
+
+// Day returns local run receipts without logs and all retained account IDs.
+func (s *Store) Day(start time.Time) ([]Run, []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	items, uids := []Run{}, []string{}
+	seen := map[string]bool{}
+	end := start.AddDate(0, 0, 1)
+	for _, r := range s.runs {
+		for _, a := range r.Accounts {
+			if !seen[a.UID] {
+				seen[a.UID] = true
+				uids = append(uids, a.UID)
+			}
+		}
+		if !r.StartedAt.Before(start) && r.StartedAt.Before(end) {
+			r.Log = ""
+			items = append(items, cloneRun(r))
+		}
+	}
+	return items, uids
+}

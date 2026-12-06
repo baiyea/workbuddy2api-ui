@@ -178,7 +178,7 @@ func TestManagementMappingsAndOwnerIsolation(t *testing.T) {
 
 func TestTaskManagementMappingsAndGuards(t *testing.T) {
 	type request struct{ method, path, query, body string }
-	seen := make(chan request, 5)
+	seen := make(chan request, 6)
 	h, _ := testConsole(t, func(w http.ResponseWriter, r *http.Request) {
 		if mockInfo(w, r) {
 			return
@@ -209,6 +209,7 @@ func TestTaskManagementMappingsAndGuards(t *testing.T) {
 		{"GET", "/admin/tasks", ""},
 		{"POST", "/admin/tasks/workbuddy_daily/enabled", `{"enabled":true}`},
 		{"POST", "/admin/tasks/workbuddy_daily/runs", `{"request_id":"rrrrrrrrrrrrrrrr"}`},
+		{"GET", "/admin/tasks/day?date=2026-12-06", ""},
 		{"GET", "/admin/task-runs?before=run-one&limit=20", ""},
 		{"GET", "/admin/task-runs/run-one", ""},
 	} {
@@ -225,6 +226,7 @@ func TestTaskManagementMappingsAndGuards(t *testing.T) {
 		{"GET", "/internal/v1/tasks", "", ""},
 		{"POST", "/internal/v1/tasks/workbuddy_daily/enabled", "", `{"enabled":true}`},
 		{"POST", "/internal/v1/tasks/workbuddy_daily/runs", "", `{"request_id":"rrrrrrrrrrrrrrrr"}`},
+		{"GET", "/internal/v1/tasks/day", "date=2026-12-06", ""},
 		{"GET", "/internal/v1/task-runs", "before=run-one&limit=20", ""},
 		{"GET", "/internal/v1/task-runs/run-one", "", ""},
 	}

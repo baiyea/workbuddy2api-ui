@@ -32,6 +32,7 @@ function signedOut() {
  desktopPrefilled = false;
  sessionGeneration++;
  csrf = ''; activeRequest?.abort(); clearTimeout(flowTimer); flowID = undefined; history = []; conversation = newConversation(); stopTaskReads(); taskIntents.clear(); taskState={items:[],active_run:null,latest_runs:[]};taskHistory=[];taskBefore=null;taskStarting=false;taskSaving=false;taskRenderKey=undefined;
+ accounts=[];dayHistory=snapshot=dayKey=null;historyUIDs=[];$('day-account').replaceChildren();$('day-date').value='';$('day-rounds').replaceChildren();$('all-records').open=false;
  $('assigned-current').replaceChildren();$('snapshot-status').textContent='点击“刷新任务”查询当前状态。';$('latest-record').hidden=true;
  $('messages').replaceChildren();$('task-list').hidden=true;$('task-history-body').replaceChildren();$('task-detail').hidden=true;$('assigned-latest').replaceChildren();$('assigned-detail').replaceChildren();$('task-accounts').textContent='';$('task-log').textContent=''; $('api-key').value = ''; $('api-key').type = 'password'; $('admin-key').value = ''; $('console-view').hidden = true; $('login-view').hidden = false;
  protocol='openai';$('prompt').value='';$('max-tokens').value='1024';$('usage').textContent='用量将在上游返回后显示';renderAccess();
@@ -61,7 +62,10 @@ $('login-form').addEventListener('submit', async event => {
 $('logout').addEventListener('click', async () => {$('login-error').textContent='';const pending=jsonAPI('logout', {});signedOut();try {await pending;} catch(e){$('login-error').textContent=e.message;} });
 function cell(text, small) { const td = document.createElement('td'); td.textContent = text; if (small) { const s=document.createElement('small');s.textContent=small;td.append(s); } return td; }
 function renderAccounts(data) {
+ const ids=list=>JSON.stringify(list.map(a=>[a.uid,a.credential_realm]));
+ const previous=ids(accounts);
  accounts = data.accounts || [];
+ if(taskPageVisible()&&ids(accounts)!==previous)renderDay();
  $('count-total').textContent = data.total; $('count-healthy').textContent = data.healthy; $('count-limited').textContent = `${data.cooling} / ${data.disabled}`;
  $('count-flight').textContent = accounts.reduce((n,a) => n + a.in_flight, 0);
  $('service-state').textContent = data.total ? '网关运行中' : '运行中 · 等待添加账号';
@@ -137,7 +141,7 @@ function createTaskRequestID(){
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
 }
 function cancelTaskDetail(hide=false){detailGeneration++;detailController?.abort();detailController=undefined;if(hide){selectedTaskRun=undefined;$('task-detail').hidden=true;}}
-function stopTaskReads(hideDetail=false){cancelSnapshot();clearTimeout(taskPollTimer);taskPollTimer=undefined;stateGeneration++;historyGeneration++;historyLoading=false;for(const controller of taskReads)controller.abort();taskReads.clear();cancelTaskDetail(hideDetail);}
+function stopTaskReads(hideDetail=false){dayGeneration++;cancelSnapshot();clearTimeout(taskPollTimer);taskPollTimer=undefined;stateGeneration++;historyGeneration++;historyLoading=false;for(const controller of taskReads)controller.abort();taskReads.clear();cancelTaskDetail(hideDetail);}
 async function taskJSON(path){
  const controller=new AbortController();taskReads.add(controller);
  try{return await jsonAPI(path,undefined,controller.signal);}finally{taskReads.delete(controller);}
@@ -154,7 +158,11 @@ async function loadTaskState(schedule=true){
  try{
   const state=await taskJSON('tasks');
   if(generation!==stateGeneration||!taskPageVisible())return;
+  const oldLatest=taskState.latest_runs?.find(r=>r.task_id===dailyID);
   taskState=state;renderTasks();
+  const latest=state.latest_runs?.find(r=>r.task_id===dailyID);
+  if($('day-date').max&&$('day-date').max!==beijingDay())changeDay(selectedDay()===$('day-date').max?beijingDay():selectedDay());
+  else if(latest&&(oldLatest?.id!==latest.id||oldLatest?.status!==latest.status))loadDay();
   $('task-live').textContent=dailyTask()?'':'自动任务暂不可用。';
   if(schedule)scheduleTaskPoll();
   return true;
@@ -177,7 +185,7 @@ async function loadTaskHistory(reset=false,refresh=false){
  finally{if(generation===historyGeneration){historyLoading=false;$('task-more').disabled=false;}}
 }
 async function loadTaskPage(){
- stopTaskReads();taskHistory=[];taskBefore=null;renderTaskHistory();await Promise.all([loadTaskState(),loadTaskHistory(true)]);
+ stopTaskReads();loadDay();taskHistory=[];taskBefore=null;renderTaskHistory();await Promise.all([loadTaskState(),loadTaskHistory(true)]);
 }
 function dailyTask(){return taskState.items?.find(task=>task.id===dailyID);}
 function latestDailyRun(){return taskState.active_run||taskState.latest_runs?.find(run=>run.task_id===dailyID);}
@@ -304,7 +312,7 @@ function renderSteps(block,account,open){
  }
  details.append(list);block.append(details);
 }
-function renderAssigned(target,run,current=false){
+function renderAssigned(target,run){
  const expanded=new Set();
  if(target.dataset?.run===run?.id){
   for(const el of target.querySelectorAll?.('.execution-steps[open]')||[])expanded.add(el.dataset.uid);
@@ -313,38 +321,34 @@ function renderAssigned(target,run,current=false){
  const accounts=run?.accounts||[];
  target.replaceChildren();
  if(!accounts.length){
-  const text=current?'暂无已授权账号，请先在账号管理中添加账号。':!run?'暂无执行记录，账号任务清单未确认。':run.status==='running'?'等待上游返回账号任务…':'本轮未返回账号任务清单。';
+  const text=!run?'暂无执行记录，账号任务清单未确认。':run.status==='running'?'等待上游返回账号任务…':'本轮未返回账号任务清单。';
   target.append(taskNode('p',text,'task-note small'));
  }
  for(const account of accounts){
   const block=taskNode('section',null,'assigned-group');
-  const uid=current&&account.uid.length>8?'账号 · 尾号 '+account.uid.slice(-4):account.uid;
-  const heading=taskNode('h3',uid);
-  if(current)heading.title=account.uid;
-  if(current&&account.total!=null)heading.append(taskNode('span',`桌面成长任务 ${account.done??'未确认'} / ${account.total} 已领取`,'assigned-total'));
-  if(!current)heading.append(taskNode('span','本轮已确认到账 '+(account.reward==null?'未确认':account.reward+' 积分'),'assigned-total'));
+  const heading=taskNode('h3',account.uid);
+  heading.append(taskNode('span','本轮已确认到账 '+(account.reward==null?'未确认':account.reward+' 积分'),'assigned-total'));
   block.append(heading);
-  if(!current)renderSteps(block,account,expanded.has(account.uid));
+  renderSteps(block,account,expanded.has(account.uid));
   const tasks=account.tasks||[];
   if(!tasks.length){
-   const reason=current&&account.detail==='result_unconfirmed'?'上游未返回任务':dailyDetails[account.detail];
+   const reason=dailyDetails[account.detail];
    block.append(taskNode('p',(reason||'无明细')+' · 任务清单未确认','task-note small'));
   }else{
    if(account.tasks_partial)block.append(taskNode('p','部分清单未确认，以下仅显示已收到的项目。','task-note small'));
    const table=taskNode('table',null,'assigned-table');
    table.setAttribute('aria-label',account.uid+' 的任务');
    const head=taskNode('thead'),header=taskNode('tr'),body=taskNode('tbody');
-   for(const title of ['任务','完成状态','进度',current?'已到账积分':'本轮到账']){
+   for(const title of ['任务','完成状态','进度','本轮到账']){
     const th=taskNode('th',title);th.scope='col';header.append(th);
    }
    head.append(header);
    for(const item of tasks){
     const tr=taskNode('tr');
     const name=taskNode('th',item.name||'名称未确认');name.scope='row';
-    if(item.id&&(!item.name||(!current&&item.id.includes(':'))))name.append(taskNode('small',item.id.replace(/^growth:/,'')));
+    if(item.id&&(!item.name||item.id.includes(':')))name.append(taskNode('small',item.id.replace(/^growth:/,'')));
     const status=Object.hasOwn(assignedStates,item.status)?assignedStates[item.status]:'未确认';
-    const progress=current&&item.id==='sign'&&item.streak_days!=null?'连签 '+item.streak_days+' 天':item.current==null&&item.target==null?'未确认':`${item.current??'未确认'} / ${item.target??'未确认'}`;
-    const reward=item.reward==null?'未确认':item.reward+' 积分';
+    const progress=dayProgress(item),reward=dayCredit(item.reward);
     tr.append(name,taskNode('td',status),taskNode('td',progress),taskNode('td',reward,item.reward==null?'':'confirmed-credit'));
     body.append(tr);
    }
@@ -354,6 +358,7 @@ function renderAssigned(target,run,current=false){
  }
 }
 function renderTaskDetail(run,scroll=true){
+ if(scroll)$('all-records').open=true;
  selectedTaskRun=run.id;
  $('task-detail').hidden=false;$('task-detail-title').textContent=`${taskNames[run.task_id]||run.task_id} · ${formatRunStatus(run.status)}`;
  const finish=run.status==='interrupted'?`观察时间：${formatTaskTime(run.finished_at)}（不代表真实业务结束）`:`结束时间：${formatTaskTime(run.finished_at)}`;
@@ -373,6 +378,160 @@ async function loadTaskDetail(id,scroll=true){
  catch(error){if(generation===detailGeneration&&error.name!=='AbortError')notice(error.message);}
  finally{taskReads.delete(controller);if(detailController===controller)detailController=undefined;}
 }
+let dayHistory, snapshot, dayGeneration=0, historyUIDs=[], dayKey;
+function beijingDay(value=Date.now()){
+ const d=new Date(new Date(value).getTime()+8*3600000);
+ return Number.isFinite(+d)?d.toISOString().slice(0,10):'';
+}
+function selectedDay(){
+ const input=$('day-date');
+ return !input.value||input.value===input.max?beijingDay():input.value;
+}
+function accountDay(uid,date,runs,snap){
+ const events=[],rows=new Map(),seen=new Set();
+ function add(account,at,run){
+  if(!account)return;
+  const tasks=new Map((account.tasks||[]).map(item=>[item.id,item]));
+  if(run&&account.detail==='daily_complete'&&!tasks.has('sign')){
+   tasks.set('sign',{id:'sign',name:'每日签到',status:'completed'});
+  }
+  events.push({account,tasks,at,run});
+ }
+ for(const run of runs){
+  if(run.task_id!==dailyID||seen.has(run.id)||beijingDay(run.started_at)!==date)continue;
+  seen.add(run.id);
+  add(run.accounts?.find(a=>a.uid===uid),run.finished_at||run.started_at,run);
+ }
+ if(snap?.observed_at&&beijingDay(snap.observed_at)===date){
+  add(snap.accounts.find(a=>a.uid===uid),snap.observed_at);
+ }
+ events.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+ for(const event of events){
+  for(const [id,item] of event.tasks){
+   const row=rows.get(id)||{id};
+   if(item.name)row.name=item.name;
+   if(Object.hasOwn(assignedStates,item.status))row.status=item.status;
+   if(item.current!=null||item.target!=null||item.streak_days!=null){
+    row.current=item.current;row.target=item.target;row.streak_days=item.streak_days;
+   }
+   if(item.reward!=null)row.reward=item.reward;
+   rows.set(id,row);
+  }
+ }
+ return {events,rows};
+}
+function dayCredit(value){return value==null?'未确认':value+' 积分';}
+function dayProgress(item){
+ if(item.streak_days!=null)return '连签 '+item.streak_days+' 天';
+ if(item.current==null&&item.target==null)return '未确认';
+ return (item.current??'未确认')+' / '+(item.target??'未确认');
+}
+function dayCells(line,item,label){
+ const status=Object.hasOwn(assignedStates,item.status)?assignedStates[item.status]:'未确认';
+ const done=['claimed','completed'].includes(item.status);
+ line.append(taskNode('span',label),taskNode('span',done&&item.id==='sign'?'已签到':status,done?'day-done':''),
+  taskNode('span',dayProgress(item)),taskNode('span',dayCredit(item.reward),item.reward==null?'muted':'day-done'));
+}
+function eventLabel(event){
+ const time=formatTaskTime(event.run?.started_at||event.at).split(' ').pop();
+ return time+' · '+(event.run?taskSource(event.run):'只读查询');
+}
+function daySelector(){
+ const select=$('day-account'),previous=select.value;
+ const current=new Map(accounts.map(a=>[a.uid,a]));
+ const ids=new Set([...current.keys(),...(snapshot?.accounts||[]).map(a=>a.uid),...historyUIDs]);
+ select.replaceChildren();
+ let index=0;
+ for(const uid of ids){
+  const account=current.get(uid);
+  const region=account?(account.credential_realm==='global'?'国际版':'国内版'):'记录账号';
+  const label=region+' · '+(uid.length>8?'尾号 '+uid.slice(-4):uid);
+  const opt=taskNode('option',(ids.size>1?(++index)+' · ':'')+label);
+  opt.value=uid;opt.title=uid;select.append(opt);
+ }
+ if(!ids.size)select.append(taskNode('option','暂无账号'));
+ select.disabled=!ids.size;
+ select.value=ids.has(previous)?previous:ids.values().next().value||'';
+ return select.value;
+}
+function renderDay(){
+ const date=selectedDay(),today=beijingDay(),uid=daySelector();
+ $('day-date').max=today;$('day-date').value=date;
+ const live=date===today?snapshot:null;
+ const {events,rows}=accountDay(uid,date,dayHistory?.date===date?dayHistory.items:[],live);
+ const query=events.find(e=>!e.run),rounds=events.filter(e=>e.run);
+ for(const id of ['task-refresh','snapshot-refresh'])$(id).textContent=date===today?'↻ 刷新任务':'↻ 刷新记录';
+ if(!snapshotController){
+  $('snapshot-status').textContent=date!==today?'历史日期只读取保存的执行记录。':
+   (query?'查询时间 '+formatTaskTime(query.at)+(query.account.tasks_partial||!query.tasks.size?' · 部分结果未确认':'')+'。':'')+
+   '刷新只查询当前可用账号，不启用任务，不生成执行记录。';
+ }
+ const target=$('assigned-current'),key=JSON.stringify([date,uid]);
+ const expanded=new Set(key===dayKey?Array.from(target.querySelectorAll?.('details[open]')||[],d=>d.dataset.id):[]);
+ dayKey=key;target.replaceChildren();
+ const latest=events.slice().reverse().find(e=>e.account.total!=null);
+ const progress=latest?' · '+(accounts.find(a=>a.uid===uid)?.credential_realm==='global'?'等级任务':'成长任务')+' '+(latest.account.done??'未确认')+' / '+latest.account.total:'';
+ $('day-count').textContent=rows.size+' 项任务 · '+rounds.length+' 轮执行'+progress;
+ if(!rows.size){
+  target.append(taskNode('p',!uid?'暂无账号，请先添加账号。':events.length?'任务清单未确认。':date===today?'暂无任务明细，可点击“刷新任务”查询。':'该账号当天没有保留的任务明细。','empty'));
+ }else{
+  const head=taskNode('div',null,'day-grid day-head');
+  for(const name of ['任务','状态','进度','确认到账'])head.append(taskNode('span',name));
+  target.append(head);
+ }
+ for(const [id,item] of rows){
+  const detail=taskNode('details',null,'day-item'),summary=taskNode('summary',null,'day-grid');
+  detail.dataset.id=id;
+  dayCells(summary,item,item.name||'名称未确认 · '+id);
+  detail.append(summary);
+  detail.addEventListener('toggle',()=>{
+   if(!detail.open||detail.children.length>1)return;
+   detail.append(taskNode('p','任务编号 '+id+' · 执行显示本轮到账，查询显示上游回执。','task-note small'));
+   for(const e of events){
+    const line=taskNode('div',null,'day-grid day-event');
+    dayCells(line,e.tasks.get(id)||{},eventLabel(e));detail.append(line);
+   }
+  });
+  target.append(detail);detail.open=expanded.has(id);
+ }
+ const records=$('day-rounds');records.replaceChildren();
+ $('round-count').textContent=date+' · '+rounds.length+' 轮';
+ if(!rounds.length)records.append(taskNode('p','该账号当天暂无执行记录。','task-note small'));
+ for(const e of rounds.reverse()){
+  const detail=taskNode('details',null,'day-round');
+  const result=e.account.detail==='daily_complete'?'签到已确认':dailyDetails[e.account.detail]||'结果未确认';
+  detail.append(taskNode('summary',eventLabel(e)+' · '+result+' · 本轮到账 '+dayCredit(e.account.reward)));
+  renderSteps(detail,e.account,true);
+  if(!e.account.tasks?.length||e.account.tasks_partial)detail.append(taskNode('p','本轮部分任务明细未确认。','task-note small'));
+  records.append(detail);
+ }
+}
+async function loadDay(){
+ const date=selectedDay(),generation=++dayGeneration;
+ if(dayHistory?.date!==date)dayHistory=null;
+ renderDay();
+ $('day-status').textContent='正在读取当天记录…';
+ try{
+  const data=await taskJSON('tasks/day?date='+date);
+  if(generation!==dayGeneration||!taskPageVisible())return;
+  if(data.date!==date||!Array.isArray(data.items))throw new Error('未收到当天记录');
+  dayHistory=data;historyUIDs=data.uids||[];
+  $('day-status').textContent='';
+  renderDay();
+ }catch(error){
+  if(generation===dayGeneration)$('day-status').textContent='执行记录读取失败 · '+error.message;
+ }
+}
+function changeDay(date){
+ cancelSnapshot();
+ $('day-date').max=beijingDay();
+ $('day-date').value=date&&date<=beijingDay()?date:beijingDay();
+ return loadDay();
+}
+$('day-account').addEventListener('change',renderDay);
+$('day-date').addEventListener('change',()=>changeDay($('day-date').value));
+$('day-today').addEventListener('click',()=>changeDay(beijingDay()));
+$('day-yesterday').addEventListener('click',()=>changeDay(beijingDay(Date.now()-86400000)));
 let snapshotController;
 function setSnapshotBusy(busy){
  $('task-refresh').disabled=busy;
@@ -387,9 +546,10 @@ function cancelSnapshot(){
 }
 async function refreshTasks(){
  if(snapshotController||!taskPageVisible())return;
+ if(selectedDay()!==beijingDay())return loadDay();
  const controller=snapshotController=new AbortController();
- const status=$('snapshot-status'),target=$('assigned-current');
- setSnapshotBusy(true);target.replaceChildren();
+ const status=$('snapshot-status');
+ setSnapshotBusy(true);
  status.textContent='正在查询账号任务…';
  $('assigned-panel').scrollIntoView({block:'start'});
  loadTaskState();
@@ -398,8 +558,10 @@ async function refreshTasks(){
   const data=await jsonAPI('tasks/snapshot',undefined,controller.signal);
   if(snapshotController!==controller||!taskPageVisible())return;
   if(!Array.isArray(data.accounts))throw new Error('未收到账号清单');
-  renderAssigned(target,data,true);
-  status.textContent=`查询时间 ${formatTaskTime(data.observed_at)} · ${data.accounts.length} 个账号${data.partial?' · 部分结果未确认':''}`;
+  if(!data.observed_at||beijingDay(data.observed_at)!==selectedDay())throw new Error('查询日期不匹配，请重新刷新');
+  snapshot=data;
+  snapshotController=undefined;setSnapshotBusy(false);
+  loadDay();
  }catch(error){
   if(snapshotController===controller)status.textContent='查询结果未确认 · '+error.message;
  }finally{
@@ -410,7 +572,7 @@ $('task-refresh').addEventListener('click',refreshTasks);
 $('snapshot-refresh').addEventListener('click',refreshTasks);
 $('task-more').addEventListener('click',()=>loadTaskHistory(false));
 $('task-detail-close').addEventListener('click',()=>cancelTaskDetail(true));
-document.addEventListener?.('visibilitychange',()=>{if(document.hidden)stopTaskReads();else if(page==='tasks')pollTaskRun();});
+document.addEventListener?.('visibilitychange',()=>{if(document.hidden)stopTaskReads();else if(page==='tasks'){loadDay();pollTaskRun();}});
 
 $('add-account').addEventListener('submit',async event=>{
  event.preventDefault();clearTimeout(flowTimer);const button=event.submitter;button.disabled=true;notice('');
