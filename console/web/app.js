@@ -4,7 +4,7 @@ let desktopPrefilled = !!$('admin-key').value;
 let csrf = '', modelList = [], accounts = [], history = [], conversation = newConversation(), activeRequest, flowID, flowTimer;
 let page = 'overview', sessionGeneration = 0;
 let protocol = 'openai';
-let taskState = {items:[],active_run:null,latest_runs:[]}, taskHistory = [], taskBefore = null, taskStarting = false, taskPollTimer, taskRenderKey, detailController, detailGeneration = 0;
+let taskState = {items:[],active_run:null,latest_runs:[]}, taskHistory = [], taskBefore = null, taskStarting = false, taskSaving = false, stateGeneration = 0, taskPollTimer, taskRenderKey, detailController, detailGeneration = 0;
 let selectedTaskRun, historyGeneration = 0, historyLoading = false, taskHistoryKey;
 const taskIntents = new Map(), taskReads = new Set();
 function newConversation() { return `web-${Date.now()}-${Math.random().toString(36).slice(2)}`; }
@@ -31,8 +31,8 @@ async function jsonAPI(path, data, signal) {
 function signedOut() {
  desktopPrefilled = false;
  sessionGeneration++;
- csrf = ''; activeRequest?.abort(); clearTimeout(flowTimer); flowID = undefined; history = []; conversation = newConversation(); stopTaskReads(); taskIntents.clear(); taskState={items:[],active_run:null,latest_runs:[]};taskHistory=[];taskBefore=null;taskStarting=false;taskRenderKey=undefined;
- $('messages').replaceChildren();$('task-list').replaceChildren();$('task-history-body').replaceChildren();$('task-detail').hidden=true;$('task-accounts').textContent='';$('task-log').textContent=''; $('api-key').value = ''; $('api-key').type = 'password'; $('admin-key').value = ''; $('console-view').hidden = true; $('login-view').hidden = false;
+ csrf = ''; activeRequest?.abort(); clearTimeout(flowTimer); flowID = undefined; history = []; conversation = newConversation(); stopTaskReads(); taskIntents.clear(); taskState={items:[],active_run:null,latest_runs:[]};taskHistory=[];taskBefore=null;taskStarting=false;taskSaving=false;taskRenderKey=undefined;
+ $('messages').replaceChildren();$('task-list').hidden=true;$('task-history-body').replaceChildren();$('task-detail').hidden=true;$('task-accounts').textContent='';$('task-log').textContent=''; $('api-key').value = ''; $('api-key').type = 'password'; $('admin-key').value = ''; $('console-view').hidden = true; $('login-view').hidden = false;
  protocol='openai';$('prompt').value='';$('max-tokens').value='1024';$('usage').textContent='用量将在上游返回后显示';renderAccess();
 }
 async function signedIn(session) {
@@ -124,10 +124,11 @@ $('model').addEventListener('change',updateEfforts);
 $('refresh').addEventListener('click',async()=>{await refreshStatus();await refreshModels();});
 setInterval(()=>{if(csrf&&!document.hidden)refreshStatus();},15000);
 
-const taskNames={checkin:'签到',travel:'猫猫旅行',activity:'活跃上报',keepalive:'Token 保活',school:'开学季',cat:'夜猫子'};
+const dailyID='workbuddy_daily';
+const taskNames={workbuddy_daily:'WorkBuddy-Daily',checkin:'签到',travel:'猫猫旅行',activity:'活跃上报',keepalive:'Token 保活',school:'开学季',cat:'夜猫子'};
 const runStatuses={running:'运行中',success:'成功',partial_failure:'部分失败',failed:'失败',skipped:'已跳过',interrupted:'已中断（结果未确认）',unknown:'结果未确认'};
 function formatTaskReward(value){return value===null||value===undefined?'未确认':String(value);}
-function formatTaskAvailability(task){return task.enabled===false?'已禁用':task.next_at?'已启用':'暂不可用 / 未知';}
+function formatTaskAvailability(task){return task.enabled===false?'已禁用':task.enabled===true?'已启用':'状态未知';}
 function formatRunStatus(status){return runStatuses[status]||'结果未确认';}
 function formatTaskTime(value){if(!value)return '未知';const date=new Date(value);return Number.isNaN(date.getTime())?'未知':date.toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});}
 function createTaskRequestID(){
@@ -135,7 +136,7 @@ function createTaskRequestID(){
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
 }
 function cancelTaskDetail(hide=false){detailGeneration++;detailController?.abort();detailController=undefined;if(hide){selectedTaskRun=undefined;$('task-detail').hidden=true;}}
-function stopTaskReads(hideDetail=false){clearTimeout(taskPollTimer);taskPollTimer=undefined;historyGeneration++;historyLoading=false;for(const controller of taskReads)controller.abort();taskReads.clear();cancelTaskDetail(hideDetail);}
+function stopTaskReads(hideDetail=false){clearTimeout(taskPollTimer);taskPollTimer=undefined;stateGeneration++;historyGeneration++;historyLoading=false;for(const controller of taskReads)controller.abort();taskReads.clear();cancelTaskDetail(hideDetail);}
 async function taskJSON(path){
  const controller=new AbortController();taskReads.add(controller);
  try{return await jsonAPI(path,undefined,controller.signal);}finally{taskReads.delete(controller);}
@@ -148,8 +149,16 @@ function scheduleTaskPoll(){
 function scheduleTaskRetry(){clearTimeout(taskPollTimer);taskPollTimer=taskPageVisible()?setTimeout(loadTaskState,2000):undefined;}
 async function loadTaskState(schedule=true){
  if(!taskPageVisible())return;
- try{taskState=await taskJSON('tasks');renderTasks();$('task-live').textContent=taskState.active_run?'后台任务正在运行，页面将自动刷新。':'任务状态已刷新。';if(schedule)scheduleTaskPoll();return true;}
- catch(error){if(error.name!=='AbortError'){$('task-live').textContent=error.message;notice(error.message);if(schedule)scheduleTaskRetry();}}
+ const generation=++stateGeneration;
+ try{
+  const state=await taskJSON('tasks');
+  if(generation!==stateGeneration||!taskPageVisible())return;
+  taskState=state;renderTasks();
+  $('task-live').textContent=dailyTask()?'':'自动任务暂不可用。';
+  if(schedule)scheduleTaskPoll();
+  return true;
+ }
+ catch(error){if(generation===stateGeneration&&error.name!=='AbortError'){$('task-live').textContent=error.message;notice(error.message);if(schedule)scheduleTaskRetry();}}
 }
 function taskRunKey(){return JSON.stringify([taskState.active_run,taskState.latest_runs]);}
 async function loadTaskHistory(reset=false,refresh=false){
@@ -169,22 +178,53 @@ async function loadTaskHistory(reset=false,refresh=false){
 async function loadTaskPage(){
  stopTaskReads();taskHistory=[];taskBefore=null;renderTaskHistory();await Promise.all([loadTaskState(),loadTaskHistory(true)]);
 }
+function dailyTask(){return taskState.items?.find(task=>task.id===dailyID);}
+function latestDailyRun(){return taskState.active_run||taskState.latest_runs?.find(run=>run.task_id===dailyID);}
+function taskSource(run){return run.source==='scheduled'?'定时':'手动';}
 function renderTasks(){
- const key=JSON.stringify([taskState,taskStarting,[...taskIntents.keys()]]);if(key===taskRenderKey)return;taskRenderKey=key;
- const list=$('task-list');list.replaceChildren();const active=taskState.active_run;
- for(const task of taskState.items||[]){
-  const card=document.createElement('article');card.className='panel task-card';
-  const heading=document.createElement('div');heading.className='task-card-heading';const title=document.createElement('h3');title.textContent=taskNames[task.id]||task.id;const badge=document.createElement('span');badge.className='badge'+(task.enabled===false?' warn':'');badge.textContent=formatTaskAvailability(task);heading.append(title,badge);
-  const hours=document.createElement('p');hours.className='muted small';hours.textContent=`配置时间：${(task.hours||[]).map(hour=>String(hour).padStart(2,'0')+':00').join('、')||'未知'} · ${task.timezone==='Asia/Shanghai'?'北京时间':task.timezone||'时区未知'}`;
-  const next=document.createElement('p');next.className='small';next.textContent=task.enabled===false?'下次执行：已禁用':`下次执行：${task.next_at?formatTaskTime(task.next_at):'暂不可用 / 未知'}`;
-  const latest=(taskState.latest_runs||[]).find(run=>run.task_id===task.id);const summary=document.createElement('p');summary.className='muted small';summary.textContent=active?.task_id===task.id?`当前：${formatRunStatus(active.status)}`:latest?`最近：${formatRunStatus(latest.status)} · ${formatTaskTime(latest.started_at)}`:'最近：暂无记录';
-  const actions=document.createElement('div');actions.className='task-actions';const run=document.createElement('button');run.className='primary';run.textContent=active?.task_id===task.id?'运行中':taskIntents.has(task.id)?'重试同一操作':'立即执行';run.disabled=task.enabled===false||taskStarting||!!active;run.addEventListener('click',()=>triggerTask(task.id));actions.append(run);
-  if(latest){const detail=document.createElement('button');detail.className='secondary';detail.textContent='查看记录';detail.addEventListener('click',()=>loadTaskDetail(latest.id));actions.append(detail);}
-  card.append(heading,hours,next,summary,actions);list.append(card);
+ const task=dailyTask(), latest=latestDailyRun(), active=taskState.active_run;
+ const key=JSON.stringify([task,latest,taskStarting,taskSaving,taskIntents.has(dailyID)]);
+ if(key===taskRenderKey)return;
+ taskRenderKey=key;
+ $('task-list').hidden=!task;
+ if(!task)return;
+ const toggle=$('task-enabled'),run=$('task-run');
+ toggle.setAttribute('aria-checked',String(task.enabled===true));
+ toggle.textContent=taskSaving?'保存中':formatTaskAvailability(task);
+ toggle.disabled=taskSaving||taskStarting||typeof task.enabled!=='boolean';
+ run.textContent=active?'运行中':taskStarting?'提交中':taskIntents.has(dailyID)?'重试同一操作':'立即运行';
+ run.disabled=task.enabled!==true||taskStarting||taskSaving||!!active;
+ $('task-times').textContent=(task.times||[]).join(' · ')||'未知';
+ $('task-next').textContent=task.enabled===false?'—':formatTaskTime(task.next_at);
+ $('task-latest').textContent=latest?`${formatTaskTime(latest.started_at)} · ${taskSource(latest)} · ${formatRunStatus(latest.status)}`:'暂无记录';
+ $('task-latest-detail').hidden=!latest;
+ $('task-progress').hidden=!active;
+ if(active)$('task-progress').textContent=`已收到 ${active.accounts?.length||0} 个账号的结果。关闭自动任务不会中断本轮运行。`;
+}
+async function toggleDailyTask(){
+ const task=dailyTask();
+ if(taskSaving||taskStarting||typeof task?.enabled!=='boolean')return;
+ const enabled=!task.enabled;
+ if(enabled&&!confirm('启用 WorkBuddy-Daily 后，将按页面时间自动运行国内及国际可用账号。上游可能发起真实对话、消耗额度或能量、创建云端会话及分享技能。确认启用？'))return;
+ const generation=sessionGeneration;
+ taskSaving=true;renderTasks();notice('');
+ try{
+  const result=await jsonAPI('tasks/'+dailyID+'/enabled',{enabled});
+  if(generation!==sessionGeneration)return;
+  if(result.enabled!==enabled)throw new Error('无法确认开关状态，请刷新任务。');
+  if(dailyTask())dailyTask().enabled=enabled;
+  await loadTaskState();
+ }catch(error){
+  if(generation===sessionGeneration)notice(error.message);
+ }finally{
+  if(generation===sessionGeneration){taskSaving=false;renderTasks();}
  }
 }
+$('task-enabled').addEventListener('click',toggleDailyTask);
+$('task-run').addEventListener('click',()=>triggerTask(dailyID));
+$('task-latest-detail').addEventListener('click',()=>{const run=latestDailyRun();if(run)loadTaskDetail(run.id);});
 async function triggerTask(taskID){
- const task=(taskState.items||[]).find(item=>item.id===taskID);if(taskStarting||taskState.active_run||!task||task.enabled===false)return;
+ if(taskID!==dailyID||taskSaving||taskStarting||taskState.active_run||dailyTask()?.enabled!==true)return;
  const generation=sessionGeneration;taskStarting=true;const requestID=taskIntents.get(taskID)||createTaskRequestID();taskIntents.set(taskID,requestID);renderTasks();notice('');
  try{
   const run=await jsonAPI('tasks/'+taskID+'/runs',{request_id:requestID});if(generation!==sessionGeneration)return;taskIntents.delete(taskID);taskState.active_run=run;renderTaskDetail(run);await Promise.all([loadTaskState(),loadTaskHistory(true)]);
@@ -203,15 +243,27 @@ async function pollTaskRun(){
 function appendHistoryCell(row,text){const td=document.createElement('td');td.textContent=text;row.append(td);}
 function renderTaskHistory(){
  const body=$('task-history-body');body.replaceChildren();$('task-history-empty').hidden=taskHistory.length>0;$('task-more').hidden=!taskBefore;
- for(const run of taskHistory){const row=document.createElement('tr');appendHistoryCell(row,taskNames[run.task_id]||run.task_id);appendHistoryCell(row,formatRunStatus(run.status));appendHistoryCell(row,formatTaskTime(run.started_at));appendHistoryCell(row,run.source==='scheduled'?'计划':'手动');const action=document.createElement('td');const button=document.createElement('button');button.className='quiet';button.textContent='查看详情';button.addEventListener('click',()=>loadTaskDetail(run.id));action.append(button);row.append(action);body.append(row);}
+ for(const run of taskHistory){const row=document.createElement('tr');appendHistoryCell(row,taskNames[run.task_id]||run.task_id);appendHistoryCell(row,formatRunStatus(run.status));appendHistoryCell(row,formatTaskTime(run.started_at));appendHistoryCell(row,taskSource(run));const action=document.createElement('td');const button=document.createElement('button');button.className='quiet';button.textContent='查看详情';button.addEventListener('click',()=>loadTaskDetail(run.id));action.append(button);row.append(action);body.append(row);}
 }
 function formatBalance(balance){return balance?`余额 ${balance.value}（观测于 ${formatTaskTime(balance.observed_at)}）`:'余额未观测';}
+const dailyDetails={daily_complete:'签到成功或今日已签到',daily_failed:'上游执行失败',daily_skipped:'上游已跳过',result_unconfirmed:'结果未确认',
+ disabled:'账号已禁用',pending_activation:'账号待激活',ineligible:'账号不符合条件',no_credentials:'缺少登录凭据',token_expired:'上游已拒绝登录凭据，请检查账号授权',refresh_failed:'刷新凭据失败',script_failed:'脚本执行失败'};
+function accountResult(account, daily){
+ const detail=dailyDetails[account.detail]||account.detail||'无补充说明';
+ const progress=account.done==null&&account.total==null?'未确认':`${account.done??'—'} / ${account.total??'—'}`;
+ const lines=[`${account.uid} · ${formatRunStatus(account.status)} · ${detail}`];
+ lines.push(`${daily?'上游进度 '+progress+' · ':''}已确认奖励：${formatTaskReward(account.reward)}${account.reward==null?'':' 积分'}`);
+ if(account.before||account.after)lines.push(`${formatBalance(account.before)} → ${formatBalance(account.after)}`);
+ return lines.join('\n');
+}
 function renderTaskDetail(run,scroll=true){
  selectedTaskRun=run.id;
  $('task-detail').hidden=false;$('task-detail-title').textContent=`${taskNames[run.task_id]||run.task_id} · ${formatRunStatus(run.status)}`;
  const finish=run.status==='interrupted'?`观察时间：${formatTaskTime(run.finished_at)}（不代表真实业务结束）`:`结束时间：${formatTaskTime(run.finished_at)}`;
- $('task-detail-meta').textContent=`开始时间：${formatTaskTime(run.started_at)} · ${finish} · 耗时：${run.duration_ms===null||run.duration_ms===undefined?'未知':run.duration_ms+' ms'}`;
- $('task-accounts').textContent=(run.accounts||[]).map(account=>`${account.uid} · ${formatRunStatus(account.status)} · ${account.detail||'无补充说明'}\n${formatBalance(account.before)} → ${formatBalance(account.after)} · 已确认奖励：${formatTaskReward(account.reward)}`).join('\n\n')||'没有账号结果。';
+ $('task-detail-meta').textContent=run.status==='running'?`开始时间：${formatTaskTime(run.started_at)} · 执行中，进度自动刷新`:`开始时间：${formatTaskTime(run.started_at)} · ${finish} · 耗时：${run.duration_ms===null||run.duration_ms===undefined?'未知':run.duration_ms+' ms'}`;
+ const daily=run.task_id===dailyID;
+ const empty=run.status==='running'?'等待上游返回账号结果…':daily&&run.status==='skipped'?'没有符合条件的账号，本轮已跳过。':'没有账号结果，奖励未确认。';
+ $('task-accounts').textContent=(run.accounts||[]).map(account=>accountResult(account,daily)).join('\n\n')||empty;
  $('task-log').textContent=run.log||'没有日志摘要。';$('task-log-truncated').hidden=!run.log_truncated;if(scroll)$('task-detail').scrollIntoView({block:'nearest'});
 }
 async function loadTaskDetail(id,scroll=true){

@@ -179,6 +179,9 @@ func taskBridge(t *testing.T, sc scheduler.Config, execute func(context.Context,
 		t.Fatal(err)
 	}
 	sch := scheduler.New(sc)
+	if err := sch.OpenDaily(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
 	if execute == nil {
 		execute = func(context.Context, string) (scheduler.TaskResult, error) { return scheduler.TaskResult{}, nil }
 	}
@@ -199,15 +202,19 @@ func TestTaskBridgeRejectsBeforeExecution(t *testing.T) {
 		body string
 		code int
 	}{
+		{"retired task", "/internal/v1/tasks/checkin/runs", `{"request_id":"` + requestID + `"}`, 404},
+		{"missing switch", "/internal/v1/tasks/workbuddy_daily/enabled", `{}`, 400},
+		{"invalid switch", "/internal/v1/tasks/workbuddy_daily/enabled", `{"enabled":null}`, 400},
+		{"extra field", "/internal/v1/tasks/workbuddy_daily/enabled", `{"enabled":true,"cmd":"x"}`, 400},
 		{"unknown task", "/internal/v1/tasks/not-a-task/runs", `{"request_id":"` + requestID + `"}`, 404},
-		{"missing request id", "/internal/v1/tasks/checkin/runs", `{}`, 400},
-		{"short request id", "/internal/v1/tasks/checkin/runs", `{"request_id":"short"}`, 400},
-		{"non ascii request id", "/internal/v1/tasks/checkin/runs", `{"request_id":"` + strings.Repeat("好", 16) + `"}`, 400},
-		{"unknown field", "/internal/v1/tasks/checkin/runs", `{"request_id":"` + requestID + `","script":"evil"}`, 400},
-		{"trailing json", "/internal/v1/tasks/checkin/runs", `{"request_id":"` + requestID + `"}{}`, 400},
-		{"oversized body", "/internal/v1/tasks/checkin/runs", `{"request_id":"` + requestID + `","padding":"` + strings.Repeat("x", 8192) + `"}`, 400},
-		{"query field", "/internal/v1/tasks/checkin/runs?url=https://evil.test", `{"request_id":"` + requestID + `"}`, 400},
-		{"disabled task", "/internal/v1/tasks/travel/runs", `{"request_id":"` + requestID + `"}`, 409},
+		{"missing request id", "/internal/v1/tasks/workbuddy_daily/runs", `{}`, 400},
+		{"short request id", "/internal/v1/tasks/workbuddy_daily/runs", `{"request_id":"short"}`, 400},
+		{"non ascii request id", "/internal/v1/tasks/workbuddy_daily/runs", `{"request_id":"` + strings.Repeat("好", 16) + `"}`, 400},
+		{"unknown field", "/internal/v1/tasks/workbuddy_daily/runs", `{"request_id":"` + requestID + `","script":"evil"}`, 400},
+		{"trailing json", "/internal/v1/tasks/workbuddy_daily/runs", `{"request_id":"` + requestID + `"}{}`, 400},
+		{"oversized body", "/internal/v1/tasks/workbuddy_daily/runs", `{"request_id":"` + requestID + `","padding":"` + strings.Repeat("x", 8192) + `"}`, 400},
+		{"query field", "/internal/v1/tasks/workbuddy_daily/runs?url=https://evil.test", `{"request_id":"` + requestID + `"}`, 400},
+		{"disabled task", "/internal/v1/tasks/workbuddy_daily/runs", `{"request_id":"` + requestID + `"}`, 409},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rr := bridgeRequest(h, "POST", tc.path, tc.body, "")
@@ -232,8 +239,11 @@ func TestTaskBridgeIdempotencyBusyAndFixedStorageErrors(t *testing.T) {
 		<-release
 		return scheduler.TaskResult{}, nil
 	})
+	if rr := bridgeRequest(h, "POST", "/internal/v1/tasks/workbuddy_daily/enabled", `{"enabled":true}`, ""); rr.Code != 200 {
+		t.Fatal(rr.Body)
+	}
 	requestID := strings.Repeat("i", 16)
-	first := bridgeRequest(h, "POST", "/internal/v1/tasks/checkin/runs", `{"request_id":"`+requestID+`"}`, "")
+	first := bridgeRequest(h, "POST", "/internal/v1/tasks/workbuddy_daily/runs", `{"request_id":"`+requestID+`"}`, "")
 	if first.Code != 202 {
 		t.Fatalf("first status=%d body=%s", first.Code, first.Body)
 	}
@@ -242,12 +252,12 @@ func TestTaskBridgeIdempotencyBusyAndFixedStorageErrors(t *testing.T) {
 		t.Fatalf("invalid accepted run: %v %s", err, first.Body)
 	}
 	<-started
-	retry := bridgeRequest(h, "POST", "/internal/v1/tasks/checkin/runs", `{"request_id":"`+requestID+`"}`, "")
+	retry := bridgeRequest(h, "POST", "/internal/v1/tasks/workbuddy_daily/runs", `{"request_id":"`+requestID+`"}`, "")
 	var duplicate taskrun.Run
 	if retry.Code != 202 || json.Unmarshal(retry.Body.Bytes(), &duplicate) != nil || duplicate.ID != accepted.ID {
 		t.Fatalf("retry status=%d body=%s", retry.Code, retry.Body)
 	}
-	busy := bridgeRequest(h, "POST", "/internal/v1/tasks/activity/runs", `{"request_id":"`+strings.Repeat("b", 16)+`"}`, "")
+	busy := bridgeRequest(h, "POST", "/internal/v1/tasks/workbuddy_daily/runs", `{"request_id":"`+strings.Repeat("b", 16)+`"}`, "")
 	if busy.Code != 409 || !strings.Contains(busy.Body.String(), `"run_id":"`+accepted.ID+`"`) {
 		t.Fatalf("busy status=%d body=%s", busy.Code, busy.Body)
 	}
@@ -272,12 +282,18 @@ func TestTaskBridgeIdempotencyBusyAndFixedStorageErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	sch := scheduler.New(scheduler.Config{})
+	if err := sch.OpenDaily(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := sch.SetDailyEnabled(true); err != nil {
+		t.Fatal(err)
+	}
 	var brokenExecutions atomic.Int32
 	broken := newTestBridge(Config{Scheduler: sch, History: store, Tasks: taskrun.NewRunner(context.Background(), store, sch.TaskCatalog, func(context.Context, string) (scheduler.TaskResult, error) {
 		brokenExecutions.Add(1)
 		return scheduler.TaskResult{}, nil
 	})})
-	rr := bridgeRequest(broken, "POST", "/internal/v1/tasks/checkin/runs", `{"request_id":"`+strings.Repeat("s", 16)+`"}`, "")
+	rr := bridgeRequest(broken, "POST", "/internal/v1/tasks/workbuddy_daily/runs", `{"request_id":"`+strings.Repeat("s", 16)+`"}`, "")
 	if rr.Code != 503 || rr.Body.String() != "{\"error\":\"任务记录暂不可用，请稍后重试\"}\n" || brokenExecutions.Load() != 0 {
 		t.Fatalf("storage failure leaked or executed: %d %s count=%d", rr.Code, rr.Body, brokenExecutions.Load())
 	}
@@ -309,11 +325,11 @@ func TestTaskBridgeCatalogLatestAndHistoryPagination(t *testing.T) {
 		Active *taskrun.Run         `json:"active_run"`
 		Latest []taskrun.Run        `json:"latest_runs"`
 	}
-	if json.Unmarshal(rr.Body.Bytes(), &catalog) != nil || len(catalog.Items) != 6 || catalog.Active != nil || len(catalog.Latest) != 2 {
+	if json.Unmarshal(rr.Body.Bytes(), &catalog) != nil || len(catalog.Items) != 1 || catalog.Active != nil || len(catalog.Latest) != 2 {
 		t.Fatalf("catalog response=%s", rr.Body)
 	}
-	if catalog.Items[1].ID != "travel" || catalog.Items[1].Enabled || catalog.Items[1].NextAt != nil {
-		t.Fatalf("disabled task truth lost: %+v", catalog.Items[1])
+	if catalog.Items[0].ID != scheduler.DailyID || catalog.Items[0].Enabled || catalog.Items[0].NextAt != nil {
+		t.Fatalf("disabled task truth lost: %+v", catalog.Items[0])
 	}
 	if catalog.Latest[0].ID != "run-c" || catalog.Latest[1].ID != "run-b" {
 		t.Fatalf("latest per task wrong: %+v", catalog.Latest)

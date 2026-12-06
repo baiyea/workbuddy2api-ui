@@ -197,7 +197,14 @@ func (r *Runner) run(taskID string) {
 		close(r.done)
 		r.done = nil
 	}()
-	result, executeErr = r.execute(r.ctx, taskID)
+	ctx := scheduler.WithProgress(r.ctx, func(account scheduler.AccountResult) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.active != nil {
+			r.active.Accounts = append(r.active.Accounts, account)
+		}
+	})
+	result, executeErr = r.execute(ctx, taskID)
 	panicked = false
 }
 func aggregate(accounts []scheduler.AccountResult, executeErr error) string {

@@ -21,7 +21,7 @@ import (
 type previewTask struct {
 	ID       string     `json:"id"`
 	Enabled  bool       `json:"enabled"`
-	Hours    []int      `json:"hours"`
+	Times    []string   `json:"times"`
 	Timezone string     `json:"timezone"`
 	NextAt   *time.Time `json:"next_at"`
 }
@@ -44,14 +44,16 @@ func TestAdminBrowserPreview(t *testing.T) {
 		t.Skip("opt-in browser fixture")
 	}
 	now := time.Now().UTC()
-	next := now.Add(time.Hour)
-	tasks := []previewTask{
-		{"checkin", true, []int{9, 21}, "Asia/Shanghai", &next},
-		{"travel", true, []int{9, 21}, "Asia/Shanghai", &next},
-		{"activity", true, []int{10}, "Asia/Shanghai", &next},
-		{"keepalive", false, []int{22}, "Asia/Shanghai", nil},
-		{"school", true, []int{12}, "Asia/Shanghai", nil},
-		{"cat", true, []int{1}, "Asia/Shanghai", &next},
+	const taskID = "workbuddy_daily"
+	zone := time.FixedZone("CST", 8*3600)
+	local := now.In(zone)
+	task := previewTask{ID: taskID, Times: []string{"07:17", "12:17", "23:37"}, Timezone: "Asia/Shanghai"}
+	next := time.Date(local.Year(), local.Month(), local.Day()+1, 7, 17, 0, 0, zone)
+	for _, clock := range task.Times {
+		if at, err := time.ParseInLocation("2006-01-02 15:04", local.Format("2006-01-02")+" "+clock, zone); err == nil && at.After(now) {
+			next = at
+			break
+		}
 	}
 	taskIDs := []string{"cat", "school", "travel", "activity", "checkin", "keepalive"}
 	statuses := []string{"success", "unknown", "partial_failure", "failed", "skipped", "interrupted", "running"}
@@ -66,8 +68,14 @@ func TestAdminBrowserPreview(t *testing.T) {
 		run := previewRun{ID: fmt.Sprintf("preview-history-%02d", i), TaskID: taskIDs[i%len(taskIDs)], Source: "scheduled", StartedAt: started, FinishedAt: &finished, DurationMS: &duration, Status: status, Accounts: []map[string]any{}, Log: "mock_history_event"}
 		switch i {
 		case 0:
-			run.Log, run.LogTruncated = strings.Repeat("mock-safe-log ", 400), true
+			run.TaskID, run.Source, run.Status, run.Log = taskID, "manual", "skipped", "mock_no_accounts"
 		case 1:
+			run.TaskID, run.Source, run.Status, run.Log = taskID, "manual", "failed", "mock_failure"
+			run.Accounts = []map[string]any{{"uid": "mock-global", "detail": "daily_failed", "status": "failed", "done": nil, "total": nil, "reward": nil}}
+
+		case 6:
+			run.Log, run.LogTruncated = strings.Repeat("mock-safe-log ", 400), true
+		case 7:
 			run.Status, run.DurationMS = "unknown", nil
 			run.Accounts = []map[string]any{{"uid": "mock-school", "status": "unknown", "detail": "result_unconfirmed", "before": nil, "after": nil, "reward": nil}}
 		case 2:
@@ -82,7 +90,7 @@ func TestAdminBrowserPreview(t *testing.T) {
 	var mu sync.Mutex
 	requests := map[string]string{}
 	var serial atomic.Int32
-	var lostOnce atomic.Bool
+
 	var inFlight atomic.Int32
 
 	findRun := func(id string) (previewRun, bool) {
@@ -153,9 +161,23 @@ func TestAdminBrowserPreview(t *testing.T) {
 					latest = append(latest, runs[i])
 				}
 			}
-			json.NewEncoder(w).Encode(map[string]any{"items": tasks, "active_run": active, "latest_runs": latest})
-		case r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/internal/v1/tasks/") && strings.HasSuffix(r.URL.Path, "/runs"):
-			taskID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/internal/v1/tasks/"), "/runs")
+			json.NewEncoder(w).Encode(map[string]any{"items": []previewTask{task}, "active_run": active, "latest_runs": latest})
+		case r.Method == "POST" && r.URL.Path == "/internal/v1/tasks/workbuddy_daily/enabled":
+			var body struct {
+				Enabled *bool `json:"enabled"`
+			}
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Enabled == nil {
+				w.WriteHeader(400)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			task.Enabled, task.NextAt = *body.Enabled, nil
+			if task.Enabled {
+				task.NextAt = &next
+			}
+			json.NewEncoder(w).Encode(body)
+		case r.Method == "POST" && r.URL.Path == "/internal/v1/tasks/workbuddy_daily/runs":
 			var body struct {
 				RequestID string `json:"request_id"`
 			}
@@ -165,6 +187,12 @@ func TestAdminBrowserPreview(t *testing.T) {
 				return
 			}
 			mu.Lock()
+			if !task.Enabled {
+				mu.Unlock()
+				w.WriteHeader(409)
+				fmt.Fprint(w, `{"error":"自动任务已禁用"}`)
+				return
+			}
 			if oldID := requests[body.RequestID]; oldID != "" {
 				run, _ := findRun(oldID)
 				mu.Unlock()
@@ -186,28 +214,19 @@ func TestAdminBrowserPreview(t *testing.T) {
 			requests[body.RequestID] = id
 			runs = append([]previewRun{run}, runs...)
 			mu.Unlock()
-			if taskID == "checkin" && !lostOnce.Swap(true) {
+			go func() {
+				time.Sleep(time.Second)
 				mu.Lock()
-				finished, duration := started.Add(time.Second), int64(1000)
-				runs[0].FinishedAt, runs[0].DurationMS, runs[0].Status = &finished, &duration, "success"
-				runs[0].Accounts = []map[string]any{{"uid": "mock-checkin", "status": "success", "detail": "accepted_before_connection_loss", "before": nil, "after": map[string]any{"value": 0, "observed_at": finished}, "reward": 0}}
+				runs[0].Accounts = []map[string]any{{"uid": "mock-cn", "detail": "daily_complete", "status": "success", "done": 4, "total": 4, "reward": 0}}
 				mu.Unlock()
-				panic(http.ErrAbortHandler)
-			}
-			if taskID == "activity" {
-				go func(id string) {
-					time.Sleep(3 * time.Second)
-					mu.Lock()
-					defer mu.Unlock()
-					for i := range runs {
-						if runs[i].ID == id {
-							finished, duration := time.Now().UTC(), int64(3000)
-							runs[i].FinishedAt, runs[i].DurationMS, runs[i].Status = &finished, &duration, "partial_failure"
-							runs[i].Accounts = []map[string]any{{"uid": "mock-ok", "status": "success", "detail": "one_click_only", "before": nil, "after": nil, "reward": nil}, {"uid": "mock-failed", "status": "failed", "detail": "mock_partial_failure", "before": nil, "after": nil, "reward": nil}}
-						}
-					}
-				}(id)
-			}
+				time.Sleep(20 * time.Second)
+				mu.Lock()
+				defer mu.Unlock()
+				finished := time.Now().UTC()
+				duration := finished.Sub(started).Milliseconds()
+				runs[0].FinishedAt, runs[0].DurationMS, runs[0].Status = &finished, &duration, "success"
+				runs[0].Accounts = append(runs[0].Accounts, map[string]any{"uid": "mock-global", "detail": "daily_complete", "status": "success", "done": 2, "total": 3, "reward": nil})
+			}()
 			w.WriteHeader(202)
 			json.NewEncoder(w).Encode(run)
 		case r.Method == "GET" && r.URL.Path == "/internal/v1/task-runs":
@@ -276,6 +295,6 @@ func TestAdminBrowserPreview(t *testing.T) {
 	go server.Serve(listener)
 	defer server.Shutdown(context.Background())
 	t.Log("Browser fixture: http://127.0.0.1:17864 · admin key: browser-preview-key-mock-only-12345 (mock only)")
-	t.Log("Tasks: checkin loses its first accepted response then retries same ID; activity stays running 3s for rapid repeat; seeded partial/unknown/truncated records and 24-item pagination survive reloads.")
+	t.Log("Tasks: WorkBuddy-Daily starts disabled. Manual runs return two mock accounts over 21s. History includes empty, failed and legacy runs.")
 	<-time.After(15 * time.Minute)
 }

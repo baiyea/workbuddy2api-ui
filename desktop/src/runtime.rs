@@ -40,13 +40,17 @@ impl RuntimePaths {
         ))
     }
     fn validate(&self) -> io::Result<()> {
+        let daily = self.resources.join("third_party/workbuddy_daily");
         for path in [
             self.program("core"),
             self.program("console"),
             self.python(),
             self.resources.join("python/cacert.pem"),
-            self.resources.join("scripts/task_runner.py"),
-            self.resources.join("scripts/school_open_day_2026.py"),
+            self.resources.join("scripts/daily.py"),
+            self.resources.join("scripts/daily_http.py"),
+            daily.join("workbuddy_daily.py"),
+            daily.join("workbuddy_intl_daily.py"),
+            daily.join("deps/requests/__init__.py"),
             self.resources.join("config.json"),
         ] {
             if !path.is_file() {

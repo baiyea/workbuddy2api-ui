@@ -1,0 +1,569 @@
+diff --git a/third_party/workbuddy_daily/workbuddy_daily.py b/third_party/workbuddy_daily/workbuddy_daily.py
+--- a/third_party/workbuddy_daily/workbuddy_daily.py
++++ b/third_party/workbuddy_daily/workbuddy_daily.py
+@@ -200,7 +200,10 @@
+ from urllib.parse import parse_qs, urlparse
+ from contextlib import contextmanager
+ import errno
+-import requests
++import daily_http as requests
++from daily import Credits, expired
++
++_credits = Credits()
+ 
+ 
+ class TransientError(RuntimeError):
+@@ -208,11 +211,6 @@
+ 
+ try:
+     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+-except Exception:
+-    pass
+-try:
+-    from requests.packages.urllib3.exceptions import InsecureRequestWarning
+-    requests.packages.urllib3.disable_warnings(InsecureRequestWarning)
+ except Exception:
+     pass
+ 
+@@ -502,7 +500,6 @@
+ LIB_DOC_URL = "https://www.workbuddy.cn/space/d/o0KWYeynteVv06UnAZqIFm"
+ SKILL_NAME = "algorithmic-trading"
+ SKILL_FALLBACK = ("skill_2097350077599879168", "润泽小馆·日报撰写")   # 上游实测可点亮的技能 id
+-INFO_BACKUP = os.path.join(os.path.expanduser("~"), "AppData", "Local", "CodeBuddyExtension", "Data", "Public", "auth", "workbuddy-desktop.info")
+ 
+ # ---------- 账号 ----------
+ # ---------- Token 自动续期（内联实现，无需外部文件） ----------
+@@ -712,7 +709,6 @@
+             print("📝 已自动生成 wb_refresh_tokens.json（%d 个账号）" % len(store))
+ 
+ 
+-_bootstrap_store()
+ 
+ 
+ def _jwt_payload_local(tok):
+@@ -1160,10 +1156,6 @@
+         sys.exit(1)
+ 
+ 
+-ACCOUNTS = load_accounts()
+-ONLY = int(sys.argv[sys.argv.index("--only") + 1]) - 1 if "--only" in sys.argv else None
+-if ONLY is not None:
+-    ACCOUNTS = [ACCOUNTS[ONLY]]
+ WRITE_GAP = 1.5  # 写动作间隔秒数（--gap 可覆盖，最低 1.0）
+ ACCEPT_SETTLE_GAP = 1.5  # accept 落账异步，回读重试间隔秒数
+ ACCEPT_BATCH_SETTLE = 2.0  # 批量 accept 后首次回读前的等待
+@@ -1173,7 +1165,7 @@
+ MP_TARGET_WAIT_ROUNDS = 30
+ MP_TARGET_WAIT_SECONDS = 2.5
+ QUERY_ONLY = "--query" in sys.argv
+-NO_DESKTOP = "--no-desktop" in sys.argv
++NO_DESKTOP = True
+ SIGN_RETRY_ONLY = "--sign-retry-only" in sys.argv
+ ACTIVITY_FORCE_CHAT = "--activity-force-chat" in sys.argv
+ if "--gap" in sys.argv:
+@@ -1863,6 +1855,7 @@
+         receipts[code] = dict(data)
+         unconfirmed.discard(code)
+         credit = data.get("credit", data.get("reward_credit"))
++        _credits.record(("growth", code), r.status_code, payload, credit)
+         energy = data.get("energy", data.get("reward_energy"))
+         if credit is None and energy is None:
+             log("   🎁领奖[%s]: 回执确认已领取" % code)
+@@ -1927,7 +1920,7 @@
+ 
+ def _web_conversation_action(s, conversation_id, action):
+     """结束/删除网页会话；返回上游是否受理。清理失败不影响主流程。"""
+-    if not conversation_id:
++    if not conversation_id or conversation_id not in getattr(s, "_created_ids", ()):
+         return False
+     try:
+         response = s.post(
+@@ -1942,41 +1935,8 @@
+ 
+ 
+ def _web_conversation_prune(s, prefix, keep=WEB_CONVERSATION_PRUNE_KEEP):
+-    """撞到 10105 时，停掉最旧的活跃会话，最多保留 keep 条。
+-
+-    上限是**账号级**的，不是按任务名前缀分组：专家任务每个 code 都有自己的
+-    `expert-<slug>` 前缀，只清同前缀会在跨任务累计到 10 条时永远清不掉。
+-    `prefix` 保留仅为兼容调用方。
+-    """
+-    try:
+-        response = s.get(
+-            BASE + WEB_CONVERSATIONS_PATH,
+-            params={"page": 1, "pageSize": 50},
+-            timeout=20, verify=False)
+-        payload = response.json() or {}
+-        data = payload.get("data") if isinstance(payload, dict) else {}
+-        rows = data.get("conversations") if isinstance(data, dict) else []
+-    except Exception:
+-        return 0
+-    active = []
+-    for row in rows if isinstance(rows, list) else []:
+-        if not isinstance(row, dict):
+-            continue
+-        status = str(row.get("status") or "").lower()
+-        name = str(row.get("name") or "")
+-        if status not in WEB_CONVERSATION_ACTIVE_STATUSES:
+-            continue
+-        active.append(row)
+-    if len(active) < 10:
+-        return 0
+-    active.sort(key=lambda row: str(row.get("createdAt") or ""))
+-    stopped = 0
+-    for row in active:
+-        if len(active) - stopped <= keep:
+-            break
+-        if _web_conversation_action(s, row.get("id"), "stop"):
+-            stopped += 1
+-    return stopped
++    # Other sessions may belong to the user. Never enumerate them.
++    return 0
+ 
+ 
+ def _web_conversation_release(s, conversation_id, delete=False):
+@@ -2011,6 +1971,9 @@
+     code = payload.get("code") if isinstance(payload, dict) else None
+     if not (200 <= response.status_code < 300) or code not in (0, None):
+         return ""
++    if not re.fullmatch(r"[A-Za-z0-9_-]+", conversation_id):
++        return ""
++    s.__dict__.setdefault("_created_ids", set()).add(conversation_id)
+     return conversation_id
+ 
+ 
+@@ -2284,7 +2247,9 @@
+             out.append("%s剩余%s(共%s,已用%s)" % (pkg_name,
+                        _clean_num(remain_f), _clean_num(total_f), _clean_num(used_f)))
+         if meta is not None:
+-            meta["total_remain"] = total_remain
++            if (_api_code_ok(r.get("code")) and isinstance(pkgs, list) and pkgs
++                    and all(p.get("CycleRemainCapacity") not in (None, "") for p in pkgs)):
++                meta["total_remain"] = total_remain
+         text = ("暂无套餐" if not out
+                 else "剩余积分合计%s（%s）" % (
+                     _clean_num(total_remain), "；".join(out)))
+@@ -2800,6 +2765,9 @@
+     credit = claim_data.get("credit")
+     credit_delayed = claim_data.get("credit_delayed") is True
+     if _api_code_ok(claim_code) and (credit is not None or credit_delayed):
++        if status_out is not None:
++            status_out["checked_in"] = True
++        _credits.record("sign", claim_response.status_code, claim_payload, credit)
+         fresh = _checkin_status(s)
+         pending = fresh and fresh.get("today_checked_in") not in (True, 1)
+         if credit is not None:
+@@ -3473,6 +3441,7 @@
+             if (200 <= claim_response.status_code < 300
+                     and _api_code_ok(rr.get("code"))
+                     and reward is not None):
++                _credits.record(("travel", str(record_id)), claim_response.status_code, rr, reward)
+                 log("   🐾旅行: 🎉领取礼物 +%s积分" % reward)
+             else:
+                 log("   🐾旅行: 领取未确认 %s" % str(
+@@ -3586,13 +3555,15 @@
+             continue
+         if tst == "locked" or (streak_days is not None and streak_days < need):
+             continue
+-        rr = s.post(BASE + "/v2/activity/growth/redeem",
++        response = s.post(BASE + "/v2/activity/growth/redeem",
+                     json={"tier": tier, "client_token": "redeem-" + tier + "-" + str(uuid.uuid4())},
+-                    timeout=20, verify=False).json()
++                    timeout=20)
++        rr = response.json()
+         code = rr.get("code", -1)
+         if code == 0:
+             d = rr.get("data", {})
+             extra = " +%s补签卡" % d["cards_granted"] if d.get("cards_granted") else ""
++            _credits.record(("redeem", tier), response.status_code, rr, d.get("credit_granted"))
+             log("   🎁兑换%s档: +%s积分 +%s能量 +%s抽奖%s" % (label, d.get("credit_granted", 0),
+                                                         d.get("energy_granted", 0),
+                                                         d.get("chances_granted", 0), extra))
+@@ -3613,13 +3584,6 @@
+ 
+ # ---------- 桌面端换血任务（RichMeow / skill_1） ----------
+ # 2026-09 桌面端升级为 -ai 变体：认证文件与数据目录都换了名字
+-_INFO_DIR = os.path.join(os.path.expanduser("~"), "AppData", "Local", "CodeBuddyExtension", "Data", "Public", "auth")
+-INFO_PATH = os.path.join(_INFO_DIR, "workbuddy-desktop-ai.info")
+-if not os.path.exists(INFO_PATH):  # 旧版桌面端回落
+-    INFO_PATH = os.path.join(_INFO_DIR, "workbuddy-desktop.info")
+-_SWAP_MARK = "_wb_all_swapped"
+-SESSION_DIRS = [os.path.join(os.path.expanduser("~"), ".workbuddy-ai", "sessions"),
+-                os.path.join(os.path.expanduser("~"), ".workbuddy", "sessions")]
+ 
+ 
+ def swap_info(tok):
+@@ -4166,6 +4130,7 @@
+     business_code = result.get("code")
+     actual_credit = _benefit_actual_credit(result)
+     if 200 <= status_code < 300 and _api_code_ok(business_code):
++        _credits.record("compensation", status_code, result, actual_credit)
+         try:
+             _benefit_guard_mark(
+                 "compensation", uid, deadline, "processed", actual_credit)
+@@ -4219,6 +4184,7 @@
+     business_code = result.get("code")
+     actual_credit = _benefit_actual_credit(result)
+     if 200 <= status_code < 300 and _api_code_ok(business_code):
++        _credits.record("gift", status_code, result, actual_credit)
+         try:
+             _benefit_guard_mark("gift", uid, deadline, "processed", actual_credit)
+         except Exception as exc:
+@@ -4390,7 +4356,10 @@
+         s.post(BASE + "/v2/activity/growth/buddy/agreement", json={"agree": True},
+                timeout=20, verify=False)
+         time.sleep(WRITE_GAP)
+-        r = s.post(BASE + "/v2/activity/growth/buddy/first", json={}, timeout=20, verify=False).json()
++        response = s.post(BASE + "/v2/activity/growth/buddy/first", json={}, timeout=20)
++        r = response.json()
++        if r.get("code") == 0:
++            _credits.record(("growth", "first_buddy"), response.status_code, r, (r.get("data") or {}).get("credit"))
+         credit = (r.get("data") or {}).get("credit", 0)
+         energy = (r.get("data") or {}).get("energy", 0)
+         log("   🐱首只Buddy: %s (credit=+%s energy=+%s)" % (
+@@ -4420,7 +4389,7 @@
+     st, cur, tgt = prog(s, "workstation_expert")
+     if st in ("completed", "claimed") or st is None:
+         return
+-    if sys.platform != "win32":
++    if NO_DESKTOP or sys.platform != "win32":
+         log("   工作台搭建师: 非Windows，跳过桌面流程")
+         return
+     log("   检测到工作台搭建师任务，尝试桌面换血对话...")
+@@ -5250,7 +5219,7 @@
+     sid = str(meta.get("id") or meta.get("sessionId") or "")
+     tok = str(meta.get("token") or "")
+     uid = str(meta.get("uid") or "")
+-    if not sid:
++    if not re.fullmatch(r"[A-Za-z0-9_-]+", sid):
+         return False
+     sess = requests.Session()
+     sess.trust_env = False
+@@ -5299,6 +5268,8 @@
+         r = s2.post(CAMPAIGN_APP_HOST + "/v2/as/conversations/",
+                     json={"name": "开始新对话", "conversationOrigin": "agents"},
+                     headers=_campaign_app_headers(token, uid), timeout=60, verify=True)
++        if not (200 <= r.status_code < 300 and _api_code_ok((r.json() or {}).get("code", 0))):
++            return False
+         data = (r.json() or {}).get("data") or {}
+         sess = data.get("session") or {}
+         box, box_tok = sess.get("boxUrl") or "", sess.get("token") or ""
+@@ -5335,6 +5306,9 @@
+         hdr.update({"Content-Type": "application/json", "X-Span-Id": span,
+                     "X-Client-Request-Id": "sse_" + uuid.uuid4().hex[:10],
+                     "Traceparent": "00-%s-%s-01" % (uuid.uuid4().hex, span)})
++        if box_tok == token:
++            return False
++        s2.sandbox = (box + "/acp/bootstrap?includeUserEcho=true", hdr["Authorization"])
+         stream = s2.post(box + "/acp/bootstrap?includeUserEcho=true", json=body,
+                          headers=hdr, stream=True, timeout=CAMPAIGN_APP_BOOT, verify=True)
+         if stream.status_code != 200 or not stream.headers.get("Acp-Connection-Id"):
+@@ -5623,6 +5597,7 @@
+             receipts[code] = dict(data)
+             unconfirmed.discard(code)
+             credit = data.get("credit", data.get("reward_credit"))
++            _credits.record(("growth", code), r.status_code, payload, credit)
+             energy = data.get("energy", data.get("reward_energy"))
+             if credit is None and energy is None:
+                 log("   🎁领奖[%s]: 回执确认已领取" % code)
+@@ -6640,6 +6615,7 @@
+     summary = {"idx": idx, "note": acc.get("note", ""), "credits": "", "usage": "", "growth": "",
+                "done": 0, "total": 0, "rest": [], "level": "?", "energy": "?",
+                "source_counts": {}}
++    acc["_summary"] = summary
+     tok = acc.get("access_token", "")
+     if not tok:
+         log("")
+@@ -6647,25 +6623,17 @@
+         log("  ❌ AT 为空（续期失败或凭据缺失），跳过此账号")
+         return msgs, {"idx": idx, "note": acc.get("note", ""), "done": 0, "total": 0,
+                       "rest": ["凭据缺失"], "level": "?", "energy": "?"}
+-    uid = uid_of(tok)
++    uid = acc["uid"]
+     nick = nickname_of(tok)
+     s = new_api(tok)
++    s.headers["X-User-Id"] = uid
+ 
+     log("")
+     log("╭─ 👤 账号%d  %s" % (idx, mask_phone(acc.get("note", ""))))
+     # 先探成长域：企业版账号在这里就能识别（无个人成长体系），
+     # 避免把上游 403 误报成「凭据失效」、也避免对注定被拒的端点空发请求。
+-    for probe_attempt in (1, 2):
+-        rp = s.get(BASE + "/v2/activity/growth/profile", timeout=25, verify=False)
+-        pj = _json_or_empty(rp)
+-        if probe_attempt == 1 and rp.status_code == 401:
+-            if _refresh_account_once(acc, log):
+-                tok = acc.get("access_token", "")
+-                uid = uid_of(tok)
+-                nick = nickname_of(tok)
+-                s = new_api(tok)
+-                continue
+-        break
++    rp = s.get(BASE + "/v2/activity/growth/profile", timeout=25)
++    pj = _json_or_empty(rp)
+     if is_unapproved_channel(rp.status_code, pj or rp.text):
+         log("  🚫 WorkBuddy 渠道指纹拦截（HTTP %s / 11-128）：本轮停止，不刷新、不重试" % rp.status_code)
+         log("     请检查 system 提示词与脱敏规则；这不等于 Token 过期或账号受限")
+@@ -6685,6 +6653,7 @@
+             summary["enterprise"] = True
+             summary["rest"] = ["企业版账号（无个人成长体系）"]
+             return msgs, summary
++        acc["token_expired"] = expired(rp.status_code, pj)
+         log("  ❌ 凭据失效（HTTP %s）：AT/RT 已过期或被轮换 —— 请重新登录桌面端，或用 workbuddy_login.py" % rp.status_code)
+         log("     重新获取一行「手机号:AT:RT」后更新变量，本账号本次跳过（不影响其他账号）")
+         return msgs, {"idx": idx, "note": acc.get("note", ""), "done": 0, "total": 0,
+@@ -6805,7 +6774,7 @@
+         done_codes=task_done_codes)
+     _run("分享技能给好友", ["skill_share"],
+          lambda: t_skill_share(s, uid, nick, log, snapshot=task_snapshot))
+-    _checkin_state = {}
++    _checkin_state = summary
+     _run("每日签到", ["checkin"], lambda: t_sign(s, uid, nick, log, _checkin_state))
+     _run("召唤3次专家团", ["Expert_team_use_3"], lambda: t_team_3(s, uid, nick, log))
+     _run("发现应用/企鹅教师助手", ["Buddy_App", "Buddy_App_QQ"], lambda: t_buddy_apps(s, uid, nick, log))
+@@ -6881,8 +6850,11 @@
+     if isinstance(before, (int, float)) and isinstance(after, (int, float)):
+         summary["credits_delta"] = float(after) - float(before)
+     # 终态
+-    st_all = (_json_or_empty(s.get(BASE + "/v2/activity/growth/tasks", timeout=25,
+-                                      verify=False)).get("data") or {}).get("tasks", [])
++    response = s.get(BASE + "/v2/activity/growth/tasks", timeout=25)
++    payload = _json_or_empty(response)
++    rows = (payload.get("data") or {}).get("tasks")
++    known = response.status_code == 200 and _api_code_ok(payload.get("code")) and isinstance(rows, list)
++    st_all = rows if known else []
+     claim_receipts = getattr(s, "_workbuddy_claim_receipts", {})
+     _log_task_expiry_reminders(st_all, log, receipts=claim_receipts)
+     done, rest = _summarize_task_completion(
+@@ -6903,6 +6875,7 @@
+                     "level": prof2.get("level", "?"), "energy": energy})
+     # 签到结论：供 WORKBUDDY_NOTIFY 判断本轮是否「正常」
+     summary["checked_in"] = bool(_checkin_state.get("checked_in"))
++    summary["progress_known"] = known
+     log("🏁 %s: 桌面成长任务完成%s/%s%s 等级%s 剩余: %s" % (
+         mask_phone(acc.get("note", "")), done, len(st_all),
+         ("（任务行 %s）" % source_text) if source_text else "",
+@@ -7308,21 +7281,7 @@
+     print("🏁 本次补签检查完成，触发账号数: %d" % processed)
+ 
+ 
+-def main():
+-    if "--refresh" in sys.argv:
+-        print("╔═══════════════════════════════════╗")
+-        print("║ 🔐 WorkBuddy Token 续期工具       ║")
+-        print("╚═══════════════════════════════════╝")
+-        updated = refresh_all()
+-        if updated:
+-            print("✅ 共续期 %d 个账号: %s" % (len(updated), ", ".join(updated.keys())))
+-        else:
+-            print("⚠️ 无账号续期（检查 wb_refresh_tokens.json 是否存在）")
+-        print("📄 WORKBUDDY_ACCESS_TOKEN.txt 已同步更新")
+-        return
+-    if SIGN_RETRY_ONLY:
+-        run_sign_retry_only()
+-        return
++def main(ACCOUNTS, emit):
+     print("╔════════════════════════════════════════╗")
+     print("║ 🌱 WorkBuddy 全能脚本                  ║")
+     print("║ 🔐续期 💰积分 📊用量 🌱成长            ║")
+@@ -7351,19 +7310,21 @@
+     else:
+         # 云端任务并发，桌面任务串行
+         for i, acc in enumerate(ACCOUNTS):
++            _credits.clear()
+             try:
+                 msgs_part, sm = run_account(i + 1, acc, do_desktop)
+             except Exception as e:      # 单账号异常不拖垮后续账号（issue #12/#13）
+                 msgs_part = ["[%s][账号%d] ❌ 本账号异常已跳过（不影响其他账号）: %s"
+                              % (time.strftime("%H:%M:%S"), i + 1, str(e)[:140])]
+                 print(msgs_part[0])
+-                sm = {"idx": i + 1, "note": acc.get("note", ""), "done": 0, "total": 0,
+-                      "rest": ["异常中断"], "level": "?", "energy": "?"}
+-            all_msgs.extend(msgs_part)
+-            summaries.append(sm)
++                sm = acc.get("_summary", {})
++            status = ("skipped" if sm.get("enterprise") else
++                      "failed" if "checked_in" not in sm else
++                      "success" if _notify_ok([sm]) else "unknown")
++            progress = sm if sm.get("progress_known") else {}
++            emit(acc["uid"], status, _credits, progress.get("done"), progress.get("total"),
++                 sm.get("credits_before"), sm.get("credits_after"), acc.get("token_expired"))
+             time.sleep(2)
+-    # 推送摘要（完整日志见青龙日志/控制台）
+-    _notify_or_skip(summaries)
+ 
+ 
+ def _notify_ok(summaries):
+diff --git a/third_party/workbuddy_daily/workbuddy_intl_daily.py b/third_party/workbuddy_daily/workbuddy_intl_daily.py
+--- a/third_party/workbuddy_daily/workbuddy_intl_daily.py
++++ b/third_party/workbuddy_daily/workbuddy_intl_daily.py
+@@ -59,10 +59,11 @@
+ import uuid
+ from contextlib import contextmanager
+ 
+-import requests
+-import urllib3
+-
+-urllib3.disable_warnings()
++from daily_http import international as requests
++from daily import Credits, expired
++
++_credits = Credits()
++_progress = {}
+ 
+ BASE = "https://www.workbuddy.ai"
+ STATUS_PATH = "/billing/meter/checkin-activity-status"
+@@ -213,12 +214,12 @@
+         packages = data.get("Packages")
+         if packages is None:
+             packages = data.get("packages")
+-        if not isinstance(packages, list):
++        if not isinstance(packages, list) or not packages:
+             return None, "未返回 Packages"
+         total = 0.0
+         for package in packages:
+             if not isinstance(package, dict):
+-                continue
++                return None, "invalid package"
+             value = None
+             for key in ("CycleRemainCapacityPrecise", "CycleRemainCapacity"):
+                 if key in package:
+@@ -227,6 +228,8 @@
+                         break
+             if value is not None:
+                 total += value
++            else:
++                return None, "missing capacity"
+         return total, ""
+     except (AccountRestricted, UnapprovedChannel):
+         raise
+@@ -932,6 +935,9 @@
+             rows, errors = fetch_growth_tasks(token, uid)
+             row = rows.get(task_code) or {}
+             if growth_task_is_claimed(row):
++                if not already:
++                    _credits.record(("growth", task_code), response.status_code, payload,
++                                    data.get("credit", data.get("reward_credit")))
+                 return True, "已领取（回读确认）"
+             readback_error = "；".join(errors)
+         except (AccountRestricted, UnapprovedChannel):
+@@ -1413,6 +1419,8 @@
+     experimental = (EXPERIMENTAL_INTL_TASKS if experimental is None
+                     else bool(experimental))
+     rows, errors = fetch_growth_tasks(token, uid)
++    if rows or not errors:
++        _progress.update(done=0, total=len(rows))
+     if errors:
+         log_fn("   ⚠️等级任务列表部分失败: %s" % "；".join(errors))
+     if not rows:
+@@ -1427,6 +1435,7 @@
+             log_fn("   ⏭️%s: 未下发" % label)
+             continue
+         if growth_task_is_claimed(row):
++            _progress["done"] += 1
+             log_fn("   ✅%s: 已领取" % label)
+             results.append((task_code, "已领取"))
+             continue
+@@ -1450,6 +1459,8 @@
+             continue
+         if growth_task_is_ready(row):
+             claim_ok, claim_note = claim_growth_task(token, uid, task_code)
++            if claim_ok:
++                _progress["done"] += 1
+             log_fn("   %s%s: %s" % ("🎁" if claim_ok else "⚠️", label, claim_note))
+             results.append((task_code, claim_note))
+             continue
+@@ -1632,6 +1643,7 @@
+         delayed = bool(data.get("credit_delayed", data.get("creditDelayed")))
+         if delayed:
+             return True, "领取成功，积分待入账"
++        _credits.record("sign", response.status_code, payload, gained)
+         return True, ("领取成功 +%s" % gained) if gained else "领取成功（未返回积分数）"
+     duplicate = ("已签" in message) or ("已领" in message) or ("already" in message.lower())
+     if response.status_code in (400, 409) and duplicate:
+@@ -2034,7 +2046,7 @@
+ 
+ def _prepare_account_for_run(account, hydrated, log_fn=log):
+     """预检账号；401 或常规续期后必须用新 AT 再预检一次。"""
+-    response, _ = preflight_restricted(account["token"], account["uid"])
++    response, payload = preflight_restricted(account["token"], account["uid"])
+     preflight_401 = response.status_code == 401
+     refresh_needed = preflight_401 or (
+         bool(account.get("refresh_token")) and not hydrated
+@@ -2043,6 +2055,7 @@
+         return
+     if not account.get("refresh_token"):
+         if preflight_401:
++            account["token_expired"] = expired(response.status_code, payload)
+             raise RuntimeError("预检 HTTP 401，但账号没有 refresh token")
+         return
+ 
+@@ -2100,7 +2113,7 @@
+             log("⚠️ PushPlus 推送失败: %s" % error)
+ 
+ 
+-def main():
++def main(accounts, emit):
+     global ONLY, NO_KEEPALIVE, REPORT_ONLY, NO_TASKS, EXPERIMENTAL_INTL_TASKS
+     ONLY = None
+     NO_KEEPALIVE = False
+@@ -2125,16 +2138,6 @@
+         except Exception:
+             ONLY = None
+ 
+-    raw = os.environ.get("WORKBUDDY_INTL_TOKENS", "").strip()
+-    if not raw:
+-        single = os.environ.get("WORKBUDDY_TOKEN", "").strip()
+-        raw = single
+-    accounts = parse_accounts(raw)
+-    if not accounts:
+-        log("❌ 未配置 WORKBUDDY_INTL_TOKENS（或 WORKBUDDY_TOKEN）。")
+-        log("   国际版登录态与国内版不通用，请从 www.workbuddy.ai 获取。")
+-        return 1
+-
+     log("╔══════════════════════════════════════════╗")
+     log("║ 🤖 WorkBuddy AI 国际版 每日活跃与等级任务 ║" if not REPORT_ONLY else
+         "║ 🤖 WorkBuddy AI 国际版 report-only       ║")
+@@ -2157,10 +2160,12 @@
+     for index, account in enumerate(accounts, 1):
+         if ONLY and index != ONLY:
+             continue
+-        log("👤 [%d] %s  token=%s" % (index, account["note"], mask(account["token"])))
++        _credits.clear()
++        _progress.clear()
++        status = "failed"
++        credits_before = credits_after = None
+         try:
+-            hydrated = _hydrate_account_from_store(account, log)
+-            _prepare_account_for_run(account, hydrated, log)
++            _prepare_account_for_run(account, False, log)
+             if REPORT_ONLY:
+                 credits_before, credits_before_error = query_credit_total(
+                     account["token"], account["uid"])
+@@ -2192,6 +2197,8 @@
+                 log("   %s 领取: %s" % ("✅" if claim_ok else "❌", message))
+             else:
+                 message = note
++            status = ("success" if claim_ok or (available and checked) else
++                      "failed" if available and active else "unknown")
+             report_ok, report_note = report_activity(account["token"], account["uid"])
+             log("   %s 活跃上报: %s" % ("✅" if report_ok else "⚠️", report_note))
+             if NO_KEEPALIVE:
+@@ -2240,15 +2247,15 @@
+         except Exception as error:
+             log("   ❌ 异常: %s" % error)
+             lines.append("账号%d %s：❌ %s" % (index, account["note"], error))
++        emit(account["uid"], status, _credits, _progress.get("done"), _progress.get("total"),
++             credits_before, credits_after, account.get("token_expired"))
+         time.sleep(2)
+ 
+     summary_title = ("🤖 WorkBuddy AI 国际版 report-only" if REPORT_ONLY
+                      else "🤖 WorkBuddy AI 国际版每日活跃与等级任务")
+     summary = summary_title + "\n" + "\n".join(lines) + "\n🕐 " + time.strftime("%Y-%m-%d %H:%M")
+     log(summary)
+-    if os.getenv("NO_NOTIFY", "").strip() != "1" and lines:
+-        notify(summary)
+     return 0
+ 
+ 
+ if __name__ == "__main__":

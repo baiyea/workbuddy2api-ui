@@ -18,6 +18,7 @@ services:
   core:
     image: ${WB2A_ACCEPTANCE_CORE_IMAGE:?set WB2A_ACCEPTANCE_CORE_IMAGE}
     environment:
+      WB2A_PYTHON: /app/data/mock_daily.py
       WB2A_ADMIN_KEY: ${WB2A_ADMIN_KEY:-}
       WB2A_API_KEY: ${WB2A_API_KEY:-}
     pull_policy: never

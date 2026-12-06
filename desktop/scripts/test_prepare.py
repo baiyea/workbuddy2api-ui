@@ -116,13 +116,14 @@ class PrepareTests(unittest.TestCase):
     def test_resources_include_scripts_not_credentials_or_tests(self):
         source = self.root / 'materialized'
         (source / 'scripts').mkdir(parents=True)
-        for name in ('task_common.py', 'task_runner.py', 'school_open_day_2026.py', 'task_events.py', 'global_region.py', 'test_task_events.py', 'secret.json', 'school_open_day_cron.sh'):
+        for name in ('daily.py', 'daily_http.py', 'task_common.py', 'task_runner.py', 'school_open_day_2026.py',
+                     'task_events.py', 'global_region.py', 'test_daily.py', 'secret.json', 'school_open_day_cron.sh'):
             (source / 'scripts' / name).write_text('# fixture\n')
         destination = self.root / 'resources'
         destination.mkdir()
         self.prepare.copy_scripts(source, destination)
         self.assertEqual({p.name for p in (destination / 'scripts').iterdir()},
-                         {'task_common.py', 'task_runner.py', 'school_open_day_2026.py', 'task_events.py', 'global_region.py'})
+                         {'daily.py', 'daily_http.py', 'global_region.py'})
 
     def test_resources_include_relaykit_notices_and_source_provenance(self):
         source = self.root / 'materialized'

@@ -70,7 +70,7 @@ test('task request id uses secure random bytes when randomUUID is unavailable', 
 test('task truth and all run statuses are formatted without guessing', () => {
   const {ctx}=logoutFixture(()=>new Promise(()=>{}));
   assert.equal(vm.runInContext("formatTaskAvailability({enabled:false,next_at:null})",ctx),'已禁用');
-  assert.equal(vm.runInContext("formatTaskAvailability({enabled:true,next_at:null})",ctx),'暂不可用 / 未知');
+  assert.equal(vm.runInContext("formatTaskAvailability({enabled:true,next_at:null})",ctx),'已启用');
   for(const [status,label] of Object.entries({running:'运行中',success:'成功',partial_failure:'部分失败',failed:'失败',skipped:'已跳过',interrupted:'已中断（结果未确认）',unknown:'结果未确认'})) {
     ctx.testStatus=status;
     assert.equal(vm.runInContext('formatRunStatus(testStatus)',ctx),label,status);
@@ -90,7 +90,7 @@ function taskFixture(fetch, cryptoImpl={randomUUID:()=> '11111111-2222-4333-8444
     location:{origin:'http://console.test'},AbortController,TextDecoder,TextEncoder,Option:function(text,value){return {textContent:text,value};},
     setInterval(){},clearTimeout(){},setTimeout(){},fetch,crypto:cryptoImpl,navigator:{clipboard:{writeText:async()=>{}}}});
   vm.runInContext(readFileSync(__dirname+'/web/app.js','utf8'),ctx);
-  vm.runInContext("csrf='active-csrf';page='tasks';taskState={items:[{id:'checkin',enabled:true,hours:[9,21],timezone:'Asia/Shanghai',next_at:null}],active_run:null,latest_runs:[]};",ctx);
+  vm.runInContext("csrf='active-csrf';page='tasks';taskState={items:[{id:'workbuddy_daily',enabled:true,times:['07:17','23:37'],timezone:'Asia/Shanghai',next_at:null}],active_run:null,latest_runs:[]};",ctx);
   return {ctx,get};
 }
 
@@ -100,23 +100,23 @@ test('rapid task activation sends once and an unknown response retries the same 
   const response=(status,body)=>({ok:status<400,status,json:async()=>body});
   const {ctx}=taskFixture((url,options={})=>{
     if(url==='/admin/session')return new Promise(()=>{});
-    if(url==='/admin/tasks/checkin/runs') {
+    if(url==='/admin/tasks/workbuddy_daily/runs') {
       postCount++;bodies.push(options.body);
       if(postCount===1)return new Promise((_,reject)=>{firstReject=reject;});
-      return response(202,{id:'run-one',task_id:'checkin',status:'running',accounts:[]});
+      return response(202,{id:'run-one',task_id:'workbuddy_daily',status:'running',accounts:[]});
     }
-    if(url==='/admin/tasks')return response(200,{items:[{id:'checkin',enabled:true,hours:[9,21],timezone:'Asia/Shanghai',next_at:null}],active_run:null,latest_runs:[]});
-    if(url==='/admin/task-runs/run-one')return response(200,{id:'run-one',task_id:'checkin',status:'success',accounts:[],duration_ms:0,log:''});
+    if(url==='/admin/tasks')return response(200,{items:[{id:'workbuddy_daily',enabled:true,times:['07:17','23:37'],timezone:'Asia/Shanghai',next_at:null}],active_run:null,latest_runs:[]});
+    if(url==='/admin/task-runs/run-one')return response(200,{id:'run-one',task_id:'workbuddy_daily',status:'success',accounts:[],duration_ms:0,log:''});
     if(url==='/admin/task-runs?limit=20')return response(200,{items:[],next_before:null});
     throw new Error('unexpected '+url);
   });
-  const first=vm.runInContext("triggerTask('checkin')",ctx);
+  const first=vm.runInContext("triggerTask('workbuddy_daily')",ctx);
   await Promise.resolve();
-  await vm.runInContext("triggerTask('checkin')",ctx);
+  await vm.runInContext("triggerTask('workbuddy_daily')",ctx);
   assert.equal(postCount,1,'rapid repeat issued a second POST');
   firstReject(new TypeError('connection lost after request'));
   await first;
-  await vm.runInContext("triggerTask('checkin')",ctx);
+  await vm.runInContext("triggerTask('workbuddy_daily')",ctx);
   assert.equal(postCount,2);
   assert.equal(JSON.parse(bodies[0]).request_id,JSON.parse(bodies[1]).request_id,'retry changed request intent id');
 });
@@ -125,10 +125,10 @@ test('logout clears task UI state without aborting an accepted-start request', a
   let rejectStart, startSignal;
   const {ctx}=taskFixture((url,options={})=>{
     if(url==='/admin/session')return new Promise(()=>{});
-    if(url==='/admin/tasks/checkin/runs'){startSignal=options.signal;return new Promise((_,reject)=>{rejectStart=reject;});}
+    if(url==='/admin/tasks/workbuddy_daily/runs'){startSignal=options.signal;return new Promise((_,reject)=>{rejectStart=reject;});}
     throw new Error('unexpected '+url);
   });
-  const pending=vm.runInContext("triggerTask('checkin')",ctx);
+  const pending=vm.runInContext("triggerTask('workbuddy_daily')",ctx);
   await Promise.resolve();
   ctx.document.getElementById('task-log').textContent='private task log';
   vm.runInContext('signedOut()',ctx);
@@ -147,7 +147,7 @@ test('a transient active-task state failure schedules another visible-page poll'
     throw new Error('unexpected '+url);
   });
   ctx.setTimeout=fn=>{retry=fn;return 1;};
-  vm.runInContext("taskState.active_run={id:'run-active',task_id:'checkin',status:'running'}",ctx);
+  vm.runInContext("taskState.active_run={id:'run-active',task_id:'workbuddy_daily',status:'running'}",ctx);
   await vm.runInContext('loadTaskState()',ctx);
   assert.equal(typeof retry,'function','transient poll failure stopped automatic updates');
 });
@@ -157,12 +157,12 @@ test('poll refreshes the former active run after catalog turns inactive', async 
   const response=body=>({ok:true,status:200,json:async()=>body});
   const {ctx,get}=taskFixture(url=>{
     if(url==='/admin/session')return new Promise(()=>{});
-    if(url==='/admin/tasks'){catalogRead=true;return response({items:[{id:'checkin',enabled:true,hours:[9,21],timezone:'Asia/Shanghai',next_at:null}],active_run:null,latest_runs:[]});}
-    if(url==='/admin/task-runs/run-active')return response({id:'run-active',task_id:'checkin',status:catalogRead?'success':'running',accounts:[],duration_ms:1,log:''});
+    if(url==='/admin/tasks'){catalogRead=true;return response({items:[{id:'workbuddy_daily',enabled:true,times:['07:17','23:37'],timezone:'Asia/Shanghai',next_at:null}],active_run:null,latest_runs:[]});}
+    if(url==='/admin/task-runs/run-active')return response({id:'run-active',task_id:'workbuddy_daily',status:catalogRead?'success':'running',accounts:[],duration_ms:1,log:''});
     if(url==='/admin/task-runs?limit=20')return response({items:[],next_before:null});
     throw new Error('unexpected '+url);
   });
-  vm.runInContext("taskState.active_run={id:'run-active',task_id:'checkin',status:'running'}",ctx);
+  vm.runInContext("taskState.active_run={id:'run-active',task_id:'workbuddy_daily',status:'running'}",ctx);
   await vm.runInContext("loadTaskDetail('run-active')",ctx);
   let scrolls=0;get('task-detail').scrollIntoView=()=>scrolls++;
   await vm.runInContext('pollTaskRun()',ctx);
@@ -276,11 +276,89 @@ test('closing detail invalidates a pending response and newest detail wins', asy
   assert.equal(get('task-detail').hidden,true,'navigation allowed a pending detail to reopen');
 });
 
-test('equivalent task refresh preserves card nodes for in-flight clicks', () => {
+test('daily toggle requires informed consent and reflects persisted state, including failed writes', async () => {
+  let enabled=false,fail=true,posts=0,warning='',consent=false;
+  const response=(status,data)=>Promise.resolve({ok:status===200,status,json:async()=>data});
+  const {ctx,get}=taskFixture((url,opts)=>{
+    if(url==='/admin/tasks/workbuddy_daily/enabled'){
+      posts++;
+      assert.equal(opts.headers['X-CSRF-Token'],'active-csrf');
+      if(fail)return response(500,{error:'写入失败'});
+      enabled=JSON.parse(opts.body).enabled;
+      return response(200,{enabled});
+    }
+    if(url==='/admin/tasks')return response(200,{items:[{id:'workbuddy_daily',enabled,times:['07:17','23:37'],timezone:'Asia/Shanghai',next_at:null}]});
+    return new Promise(()=>{});
+  });
+  ctx.confirm=message=>{warning=message;return consent;};
+  await vm.runInContext("loadTaskState()",ctx);
+  assert.match(get('task-times').textContent,/07:17 · 23:37/);
+  assert.equal(get('task-run').disabled,true);
+  const toggle=get('task-enabled');
+  await toggle.handlers.click();
+  for(const word of ['真实对话','额度','能量','云端会话','分享技能'])assert.ok(warning.includes(word),word);
+  assert.equal(posts,0);
+  consent=true;
+  await toggle.handlers.click();
+  assert.match(get('notice').textContent,/写入失败/);
+  assert.equal(toggle['aria-checked'],'false');
+  fail=false;
+  await toggle.handlers.click();
+  assert.equal(toggle['aria-checked'],'true');
+  assert.equal(get('task-run').disabled,false);
+  vm.runInContext("taskState.active_run={id:'active',task_id:'workbuddy_daily',status:'running'};renderTasks()",ctx);
+  assert.equal(get('task-run').disabled,true);
+  assert.equal(toggle.disabled,false,'disable remains possible while running');
+  await toggle.handlers.click();
+  assert.equal(enabled,false);
+});
+
+test('a stale poll cannot re-enable the run button after disabling', async () => {
+  const response=data=>({ok:true,status:200,json:async()=>data});
+  const state=enabled=>response({items:[{id:'workbuddy_daily',enabled}]});
+  let finish;
+  const {ctx,get}=taskFixture(url=>{
+    if(url==='/admin/tasks/workbuddy_daily/enabled')return response({enabled:false});
+    if(url==='/admin/tasks')return finish?state(false):new Promise(resolve=>{finish=resolve;});
+    return new Promise(()=>{});
+  });
+  const poll=vm.runInContext("loadTaskState()",ctx);
+  await get('task-enabled').handlers.click();
+  finish(state(true));
+  await poll;
+  assert.equal(get('task-run').disabled,true);
+});
+
+test('only an explicitly enabled daily task can run', async () => {
+  const calls=[];
+  const {ctx,get}=taskFixture(url=>{
+    if(url.startsWith('/admin/tasks/')){calls.push(url);throw Error('unexpected');}
+    return new Promise(()=>{});
+  });
+  vm.runInContext("taskState.items=[{id:'checkin',enabled:true},{id:'workbuddy_daily',enabled:null}];renderTasks()",ctx);
+  await vm.runInContext("triggerTask('checkin')",ctx);
+  await vm.runInContext("triggerTask('workbuddy_daily')",ctx);
+  assert.deepEqual(calls,[]);
+  assert.equal(get('task-run').disabled,true);
+  assert.equal(get('task-enabled').disabled,true);
+});
+
+test('daily detail displays reported progress and never counts balance change as reward', () => {
   const {ctx,get}=taskFixture(()=>new Promise(()=>{}));
-  vm.runInContext('renderTasks()',ctx);const card=get('task-list').children[0];
-  vm.runInContext('taskState=JSON.parse(JSON.stringify(taskState));renderTasks()',ctx);
-  assert.equal(get('task-list').children[0],card,'equivalent refresh replaced the clickable card');
+  ctx.run={id:'one',task_id:'workbuddy_daily',status:'running',accounts:[
+    {uid:'cn',status:'success',detail:'daily_complete',done:0,total:4,before:{value:1},after:{value:7},reward:null},
+    {uid:'intl',status:'failed',detail:'daily_failed',done:null,total:null,reward:0}
+  ]};
+  vm.runInContext("renderTaskDetail(run)",ctx);
+  const text=get('task-accounts').textContent;
+  assert.match(text,/上游进度 0 \/ 4/);
+  assert.match(text,/上游进度 未确认/);
+  assert.match(text,/已确认奖励：未确认/);
+  assert.match(text,/已确认奖励：0/);
+  assert.match(text,/签到成功或今日已签到/);
+  assert.doesNotMatch(text,/daily_complete|daily_failed/);
+  vm.runInContext("renderTaskDetail({...run,status:'skipped',accounts:[]})",ctx);
+  assert.match(get('task-accounts').textContent,/没有符合条件的账号/);
 });
 
 test('task detail keeps untrusted logs as text and preserves unknown duration', () => {

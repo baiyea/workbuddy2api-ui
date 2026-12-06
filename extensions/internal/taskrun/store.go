@@ -2,12 +2,10 @@
 package taskrun
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -52,7 +50,7 @@ var runIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,80}$`)
 
 func OpenStore(path string, now time.Time) (*Store, error) {
-	s := &Store{path: path, runs: []Run{}, write: writeHistory}
+	s := &Store{path: path, runs: []Run{}, write: durablefs.Write}
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -116,7 +114,7 @@ func OpenStore(path string, now time.Time) (*Store, error) {
 
 func knownTask(id string) bool {
 	switch id {
-	case "checkin", "travel", "activity", "keepalive", "school", "cat":
+	case scheduler.DailyID, "checkin", "travel", "activity", "keepalive", "school", "cat":
 		return true
 	}
 	return false
@@ -171,7 +169,7 @@ func validateRun(r Run) error {
 				return invalid
 			}
 		}
-		if a.Reward != nil && *a.Reward < 0 {
+		if !a.ValidProgress() || a.Reward != nil && *a.Reward < 0 {
 			return invalid
 		}
 	}
@@ -198,9 +196,11 @@ func cloneRun(r Run) Run {
 			v := *a.After
 			a.After = &v
 		}
-		if a.Reward != nil {
-			v := *a.Reward
-			a.Reward = &v
+		for _, p := range []**int64{&a.Reward, &a.Done, &a.Total} {
+			if *p != nil {
+				v := **p
+				*p = &v
+			}
 		}
 	}
 	return r
@@ -264,28 +264,6 @@ func (s *Store) Put(run Run, now time.Time) error {
 	}
 	s.runs = next
 	return nil
-}
-func writeHistory(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".runs-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = io.Copy(f, bytes.NewReader(data))
-	if err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return durablefs.Publish(f.Name(), path, true)
 }
 func (s *Store) Get(id string) (Run, bool) {
 	s.mu.Lock()

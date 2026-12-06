@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -264,6 +265,55 @@ def overlay_identity(root: Path) -> str:
     return digest.hexdigest()
 
 
+def daily_times(workflow):
+    """Accept only the pinned workflow's fixed daily UTC cron stanza."""
+    lines = [line.split('#', 1)[0].rstrip() for line in workflow.splitlines()]
+    lines = [line for line in lines if line]
+    if lines.count('on:') != 1 or lines.count('  schedule:') != 1:
+        raise ValueError('missing or ambiguous WorkBuddy-Daily schedule')
+    start = lines.index('on:') + 1
+    if lines[start:start + 1] != ['  schedule:']:
+        raise ValueError('unsupported WorkBuddy-Daily triggers')
+    times = []
+    for line in lines[start + 1:]:
+        if not line[0].isspace() or line == '  workflow_dispatch:':
+            break
+        match = re.fullmatch(r'    - cron: "([0-9]{1,2}) ([0-9]{1,2}) \* \* \*"', line)
+        if not match:
+            raise ValueError('unsupported WorkBuddy-Daily cron')
+        minute, hour = map(int, match.groups())
+        if minute >= 60 or hour >= 24:
+            raise ValueError('invalid WorkBuddy-Daily cron')
+        times.append(f'{(hour + 8) % 24:02}:{minute:02}')
+    if not times or len(set(times)) != len(times):
+        raise ValueError('empty or duplicate WorkBuddy-Daily schedule')
+    return sorted(times)
+
+
+def verify_daily(snapshot):
+    names = {'LICENSE', 'NOTICE.md', 'requirements.txt', 'workbuddy.yml',
+             'workbuddy_daily.py', 'workbuddy_intl_daily.py'}
+    entries = _tree_entries(snapshot)
+    if ({name for name, _, _, _ in entries} != names | {'SOURCE.json'}
+            or any(mode == '120000' for _, mode, _, _ in entries)):
+        raise ValueError('unexpected WorkBuddy-Daily snapshot files')
+    source = {name: content for name, _, content, _ in entries}
+    manifest = json.loads(source['SOURCE.json'])
+    if (manifest.get('format') != 1
+            or manifest.get('repository') != 'https://github.com/L0NE-6/WorkBuddy-Daily'
+            or not re.fullmatch('[0-9a-f]{40}', manifest.get('commit', ''))
+            or len(manifest.get('files', [])) != len(names)):
+        raise ValueError('invalid WorkBuddy-Daily SOURCE.json')
+    for entry in manifest['files']:
+        name = entry['path']
+        origin = '.github/workflows/workbuddy.yml' if name == 'workbuddy.yml' else name
+        if (name not in names or entry['source_path'] != origin
+                or entry['sha256'] != hashlib.sha256(source[name]).hexdigest()):
+            raise ValueError(f'WorkBuddy-Daily source mismatch: {name}')
+        names.remove(name)
+    return daily_times(source['workbuddy.yml'].decode('utf-8'))
+
+
 def materialize(root: Path, dest: Path) -> None:
     root = Path(root).resolve()
     if (root / JOURNAL_NAME).exists():
@@ -290,6 +340,11 @@ def materialize(root: Path, dest: Path) -> None:
     try:
         shutil.copytree(upstream, dest, symlinks=True, dirs_exist_ok=True)
         _copy_extensions(root, dest)
+        daily = dest / 'third_party/workbuddy_daily'
+        if daily.exists() or (dest / 'internal/scheduler').is_dir():
+            times = verify_daily(daily)
+            with (dest / 'internal/scheduler/daily_times.json').open('xb') as schedule:
+                schedule.write(json.dumps(times).encode('ascii'))
         apply_env = os.environ.copy()
         apply_env["GIT_CEILING_DIRECTORIES"] = str(dest.parent.resolve())
         for patch in patches:

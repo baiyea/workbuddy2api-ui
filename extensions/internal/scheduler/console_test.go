@@ -20,70 +20,66 @@ import (
 	"workbuddy2api/internal/pool"
 )
 
-// Catches omitted catalog IDs, timezone drift, and disabled/unknown conflation.
-func TestTaskCatalogUsesSchedulerConfig(t *testing.T) {
-	s := New(Config{CheckinHours: []int{11}, TravelDisabled: true})
-	now := time.Date(2026, 9, 15, 2, 0, 0, 0, time.UTC)
-	list := s.TaskCatalog(now)
-	ids := []string{}
-	for _, v := range list {
-		ids = append(ids, v.ID)
-		if v.Timezone != "Asia/Shanghai" {
-			t.Fatal(v)
+// Test-only dispatch for regression coverage of the frozen upstream helpers.
+func (s *Scheduler) observeFrozenTask(ctx context.Context, taskID string) (TaskResult, error) {
+	if err := ctx.Err(); err != nil {
+		return TaskResult{}, err
+	}
+	s.executeMu.Lock()
+	defer s.executeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return TaskResult{}, err
+	}
+	result := TaskResult{Accounts: []AccountResult{}}
+	if s.cfg.Pool == nil {
+		return result, nil
+	}
+	s.observationMu.Lock()
+	s.observation = &taskObservation{ctx: ctx, result: &result}
+	s.observationMu.Unlock()
+	defer func() { s.observationMu.Lock(); s.observation = nil; s.observationMu.Unlock() }()
+	switch taskID {
+	case "checkin":
+		outcomes, err := s.CheckinAll()
+		for _, v := range outcomes {
+			r := AccountResult{UID: v.UID, Status: "unknown", Detail: "result_unconfirmed"}
+			switch v.Status {
+			case CheckinOK:
+				r.Status, r.Detail = "success", "checkin_complete"
+			case CheckinAlready:
+				r.Status, r.Detail = "skipped", "already_claimed"
+			case CheckinFail:
+				r.Status, r.Detail = "failed", "checkin_failed"
+			case CheckinSkipped:
+				r.Status, r.Detail = "skipped", "ineligible"
+				switch v.Detail {
+				case "disabled", "global":
+					r.Detail = v.Detail
+				case "no credentials":
+					r.Detail = "no_credentials"
+				}
+			}
+			if v.Credits != nil {
+				r.After = &Balance{Value: *v.Credits, ObservedAt: time.Now()}
+			}
+			result.Accounts = append(result.Accounts, r)
 		}
+		return result, err
+	case "travel":
+		s.RunTravelNow()
+	case "activity":
+		s.RunActivityNow()
+	case "keepalive":
+		s.RunKeepaliveNow()
+	case "school":
+		s.RunSchoolNow()
+	case "cat":
+		s.RunCatNow()
 	}
-	if !reflect.DeepEqual(ids, []string{"checkin", "travel", "activity", "keepalive", "school", "cat"}) {
-		t.Fatal(ids)
-	}
-	if list[0].NextAt == nil || !list[0].NextAt.Equal(time.Date(2026, 9, 15, 3, 0, 0, 0, time.UTC)) {
-		t.Fatal(list[0])
-	}
-	if list[1].Enabled || list[1].NextAt != nil {
-		t.Fatal(list[1])
-	}
-	s.cfg.CheckinHours = nil
-	v := s.TaskCatalog(now)[0]
-	if !v.Enabled || v.NextAt != nil {
-		t.Fatal(v)
-	}
-	list[2].Hours[0] = 5
-	if s.cfg.ActivityHours[0] != 10 {
-		t.Fatal("catalog leaked config slice")
-	}
-}
-
-func TestRunScheduledUsesBeijingAndPreservesTaskOrder(t *testing.T) {
-	old := schedulerNow
-	calls := 0
-	schedulerNow = func() time.Time {
-		calls++
-		if calls == 1 {
-			return time.Date(2000, 1, 1, 2, 0, 0, 0, time.UTC)
-		}
-		return time.Now().Add(48 * time.Hour)
-	}
-	defer func() { schedulerNow = old }()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	ids := []string{}
-	cfg := Config{Pool: pool.New(""), CheckinHours: []int{11}, TravelHours: []int{11}, ActivityHours: []int{11}, KeepaliveHours: []int{11}, SchoolHours: []int{11}, CatHours: []int{11}}
-	cfg.Scheduled = func(got context.Context, id string, at time.Time) {
-		if got != ctx || !at.Equal(time.Date(2000, 1, 1, 3, 0, 0, 0, time.UTC)) {
-			t.Errorf("context/time %v %v", got, at)
-		}
-		ids = append(ids, id)
-		if len(ids) == 6 {
-			cancel()
-		}
-	}
-	s := New(cfg)
-	s.Run(ctx)
-	if !reflect.DeepEqual(ids, []string{"checkin", "travel", "activity", "keepalive", "school", "cat"}) {
-		t.Fatal(ids)
-	}
-	if s.taskID(taskKind(100)) != "" {
-		t.Fatal("unknown kind accepted")
-	}
+	s.observationMu.Lock()
+	err := s.observation.err
+	s.observationMu.Unlock()
+	return result, err
 }
 
 func TestExecuteTravelObservesRealBranches(t *testing.T) {
@@ -104,7 +100,7 @@ func TestExecuteTravelObservesRealBranches(t *testing.T) {
 			srv := stub.server()
 			defer srv.Close()
 			s, _ := newTravelScheduler(t, srv, "uid-one")
-			result, err := s.ExecuteTask(context.Background(), "travel")
+			result, err := s.observeFrozenTask(context.Background(), "travel")
 			if err != nil || len(result.Accounts) != 1 {
 				t.Fatalf("%+v %v", result, err)
 			}
@@ -131,7 +127,7 @@ func TestTravelMissingOrZeroRewardRemainsUnknown(t *testing.T) {
 			fmt.Fprint(w, `{"code":0,"data":{"state":"arrived","record_id":1}}`)
 		}))
 		s, _ := newTravelScheduler(t, srv, "u1")
-		r, err := s.ExecuteTask(context.Background(), "travel")
+		r, err := s.observeFrozenTask(context.Background(), "travel")
 		srv.Close()
 		if err != nil || len(r.Accounts) != 1 || r.Accounts[0].Status != "success" || r.Accounts[0].Reward != nil {
 			t.Fatal(r, err)
@@ -156,7 +152,7 @@ func TestKeepaliveFailureAndSuccessArePerAccount(t *testing.T) {
 			a.RefreshToken = "fail"
 		}
 	}
-	r, err := s.ExecuteTask(context.Background(), "keepalive")
+	r, err := s.observeFrozenTask(context.Background(), "keepalive")
 	if err != nil || len(r.Accounts) != 2 {
 		t.Fatal(r, err)
 	}
@@ -177,9 +173,9 @@ func TestExecuteTaskObserverDoesNotLeakAcrossRuns(t *testing.T) {
 	srv := stub.server()
 	defer srv.Close()
 	s, _ := newTravelScheduler(t, srv, "u1")
-	r, _ := s.ExecuteTask(context.Background(), "travel")
+	r, _ := s.observeFrozenTask(context.Background(), "travel")
 	s.observe(AccountResult{UID: "unrelated", Status: "failed", Detail: "report_failed"})
-	r2, _ := s.ExecuteTask(context.Background(), "travel")
+	r2, _ := s.observeFrozenTask(context.Background(), "travel")
 	if len(r.Accounts) != 1 || len(r2.Accounts) != 1 || r2.Accounts[0].UID != "u1" {
 		t.Fatal(r, r2)
 	}
@@ -216,7 +212,7 @@ func TestScriptCommandCanceledWithCoreLifecycle(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		var err error
-		result, err = s.ExecuteTask(ctx, "cat")
+		result, err = s.observeFrozenTask(ctx, "cat")
 		done <- err
 	}()
 	// Measure cancellation after a real child is ready. A cold system Python
@@ -273,7 +269,7 @@ func TestExecuteActivityFailureSurvivesLaterAdoption(t *testing.T) {
 	}))
 	defer srv.Close()
 	s, _ := newTravelScheduler(t, srv, "uid-one", "uid-two")
-	result, err := s.ExecuteTask(context.Background(), "activity")
+	result, err := s.observeFrozenTask(context.Background(), "activity")
 	if err != nil || len(result.Accounts) != 2 {
 		t.Fatalf("%+v %v", result, err)
 	}
@@ -288,7 +284,7 @@ func TestExecuteCheckinBalanceIsNotReward(t *testing.T) {
 	srv := billingAndGrowthServer(&travelStub{})
 	defer srv.Close()
 	s, _ := newTravelScheduler(t, srv, "u1")
-	result, err := s.ExecuteTask(context.Background(), "checkin")
+	result, err := s.observeFrozenTask(context.Background(), "checkin")
 	if err != nil || len(result.Accounts) != 1 {
 		t.Fatalf("%+v %v", result, err)
 	}
@@ -383,7 +379,7 @@ func TestScriptUsesPrivateCNReadonlySnapshots(t *testing.T) {
 		return nil
 	})
 	s := New(Config{Pool: p})
-	result, err := s.ExecuteTask(context.WithValue(context.Background(), "core", "lifecycle"), "cat")
+	result, err := s.observeFrozenTask(context.WithValue(context.Background(), "core", "lifecycle"), "cat")
 	if err != nil || len(result.Accounts) != 5 {
 		t.Fatalf("%+v %v", result, err)
 	}
@@ -417,7 +413,7 @@ func TestScriptOutputNeverInfersSuccess(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			installObservedScript(t, func(f *observedScript) error { io.WriteString(f.output, tc.output); return tc.err })
 			s := New(Config{Pool: scriptPool(t)})
-			r, err := s.ExecuteTask(context.WithValue(context.Background(), "core", "lifecycle"), "cat")
+			r, err := s.observeFrozenTask(context.WithValue(context.Background(), "core", "lifecycle"), "cat")
 			if (err != nil) != (tc.err != nil) {
 				t.Fatal(err)
 			}
@@ -440,7 +436,7 @@ func TestScriptNoEligibleAccountsNeverStarts(t *testing.T) {
 	for _, p := range []*pool.Pool{nil, pool.New("")} {
 		s := New(Config{Pool: p})
 		for _, id := range []string{"school", "cat"} {
-			r, err := s.ExecuteTask(context.Background(), id)
+			r, err := s.observeFrozenTask(context.Background(), id)
 			if err != nil || len(r.Accounts) != 0 {
 				t.Fatal(r, err)
 			}
@@ -457,7 +453,7 @@ func TestNonzeroExitPreservesExplicitAccountResults(t *testing.T) {
 				return errors.New("exit2 private-body")
 			})
 			s := New(Config{Pool: scriptPool(t)})
-			r, err := s.ExecuteTask(context.WithValue(context.Background(), "core", "lifecycle"), "cat")
+			r, err := s.observeFrozenTask(context.WithValue(context.Background(), "core", "lifecycle"), "cat")
 			if err == nil || strings.Contains(err.Error(), "private") {
 				t.Fatal("missing fixed process error", err)
 			}
@@ -480,7 +476,7 @@ func TestScriptRewardOverflowIsUnknown(t *testing.T) {
 		return nil
 	})
 	s := New(Config{Pool: scriptPool(t)})
-	r, err := s.ExecuteTask(context.WithValue(context.Background(), "core", "lifecycle"), "cat")
+	r, err := s.observeFrozenTask(context.WithValue(context.Background(), "core", "lifecycle"), "cat")
 	if err != nil {
 		t.Fatal(err)
 	}

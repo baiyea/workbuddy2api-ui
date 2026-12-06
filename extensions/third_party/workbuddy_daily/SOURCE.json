@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "repository": "https://github.com/L0NE-6/WorkBuddy-Daily",
+  "commit": "4eb33edd9dad5b516a0822bd6ffcebbd77ddf042",
+  "files": [
+    {
+      "path": "workbuddy.yml",
+      "source_path": ".github/workflows/workbuddy.yml",
+      "sha256": "2011f48efa82f294054828b93dc7210449363263d0237997171cf8c1186a50c3"
+    },
+    {
+      "path": "LICENSE",
+      "source_path": "LICENSE",
+      "sha256": "728a9ccb8ce21413acb1b6db37b4865effba22c386b042ff4db61d985c9cf77e"
+    },
+    {
+      "path": "NOTICE.md",
+      "source_path": "NOTICE.md",
+      "sha256": "37a731a3db7f0f865fb0b181d144769df97b66b4d2a64bb534fc335f3db9ad46"
+    },
+    {
+      "path": "requirements.txt",
+      "source_path": "requirements.txt",
+      "sha256": "cbde28f558ec410e41420ab7e1394cd5990b6649c23ef5252bdab093a0e74b12"
+    },
+    {
+      "path": "workbuddy_daily.py",
+      "source_path": "workbuddy_daily.py",
+      "sha256": "5337ccf8b32df120867fa22d35fd4228f1964c3f971ab8b227d621246fb54b9c"
+    },
+    {
+      "path": "workbuddy_intl_daily.py",
+      "source_path": "workbuddy_intl_daily.py",
+      "sha256": "f603e5ffa670646d0783c76a39c30f4bb5fbab88901d5bab3b7c82a4ba596819"
+    }
+  ]
+}

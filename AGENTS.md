@@ -52,16 +52,16 @@ console（独立 Go 服务，内嵌 HTML/CSS/JavaScript）
 | `console/main.go`、`console/server.go`、`console/proxy.go` | 配置、管理会话、路由与代理。 |
 | `console/web/`、`console/web_test.cjs` | 无前端框架的页面资源及 Node 测试；通过 Go embed 打包。 |
 | `deploy/` | Dockerfile、core 镜像启动入口、配置和隔离验收工具。 |
-| `scripts/overlay.py` | 源码物化、补丁标识和上游更新。 |
+| `scripts/overlay.py` | 源码物化、补丁标识、Daily 摘要校验和排程提取。 |
 | `scripts/check.sh`、`scripts/acceptance.sh` | 本地检查和真实容器隔离验收。 |
 | `scripts/release.sh`、`scripts/release.py` | 时间戳镜像发布入口与实现。 |
 | `docs/superpowers/verification/` | 验证记录、界面截图；模拟素材不代表真实上游结果。 |
 
 ## 上游与补丁机制
 
-唯一上游为 `https://github.com/Sliverkiss/workbuddy2api`。实际版本以 `upstream.lock` 为准，不在多份文档中重复写死 commit。
+core 上游为 `https://github.com/Sliverkiss/workbuddy2api`。实际版本以 `upstream.lock` 为准，不在多份文档中重复写死 commit。
 
-上游仓库已删除，`upstream/` 现作为本仓库自行维护的冻结快照；构建、测试和发布只读取本地快照，`overlay.py update` 不再可用。
+原 core 上游仓库已删除，`upstream/` 现作为本仓库自行维护的冻结快照；构建、测试和发布只读取本地快照，`overlay.py update` 不再可用。
 
 `scripts/overlay.py prepare` 的步骤：校验源码摘要 → 复制快照到新目录 → 复制扩展文件 → 按 `patches/series` 执行 `git apply --check` 并应用补丁。不会改写 `upstream/`。
 
@@ -71,17 +71,11 @@ console（独立 Go 服务，内嵌 HTML/CSS/JavaScript）
 4. `console/` 是独立 Go 模块，不向上游公共 Handler 注入网页管理实现。
 5. 上游提供等价行为且相关回归测试无需补丁也通过时，才移除对应补丁。
 
+自动任务上游是 https://github.com/L0NE-6/WorkBuddy-Daily。原始文件在 extensions/third_party/workbuddy_daily，SOURCE.json 锁定来源、commit、原路径及各文件摘要。工作流只用来提取每日分钟排程，不作为本仓库的 Actions 运行。任何更新需要单独授权，先导出指定提交的原始字节，再校验清单、重新应用补丁、运行完整测试和隔离验收。构建期用 scripts/daily_deps.py 校验并展开锁定的纯 Python wheel。禁止直接修改任务快照或在宿主复刻子任务。
+
 ### 更新上游
 
-仅在明确授权后执行；构建相关目录须无未提交改动，显式指定 commit 或 tag：
-
-```bash
-python3 scripts/overlay.py update --ref COMMIT_OR_TAG
-git diff -- upstream upstream.lock
-git diff -- patches extensions deploy console scripts
-```
-
-脚本在候选目录验证补丁、扩展、测试及隔离容器验收；成功才更新快照和锁文件。失败保留诊断候选，不自动提交、推送、发布或重启服务。不要绕过摘要检查、强行应用失败补丁或手改锁文件掩盖不一致。
+冻结的 core 不提供更新入口。不要绕过摘要检查、强行应用失败补丁或手改锁文件掩盖不一致。
 
 ## 开发与测试
 
@@ -104,6 +98,7 @@ git diff --check
 
 ```bash
 python3 scripts/overlay.py prepare --output .build/core-review
+python3 scripts/daily_deps.py .build/core-review
 go -C .build/core-review test ./internal/bridge ./internal/taskrun
 go -C console test -race ./...
 node --test console/web_test.cjs
@@ -177,7 +172,8 @@ docker compose -f docker-compose.yml -f deploy/compose.config.yml up -d
 
 ## 账号与任务语义
 
-- 六类任务 ID 为 `checkin`、`travel`、`activity`、`keepalive`、`school`、`cat`。网页读 core 调度器的目录，不维护第二份开关或排程。
+- 只有 `workbuddy_daily` 可执行。旧六类 ID 只用于历史。core 读取构建生成的分钟排程，在现有状态目录的 tasks/enabled.json 原子保存总开关，默认关闭。网页经管理会话和 CSRF 调用桥接接口。
+- core 通过标准输入传当前地区账号的短期令牌，脚本直接运行国内或国际上游主流程。禁止独立凭据库、外部通知、本机桌面控制和清理其他会话。保留证书校验与地区域名限制。成功只表示上游签到已确认，进度与明确积分回执单列。
 - 手动运行覆盖全部符合条件账号，不能强行启动禁用任务，也不能扩展成任意 shell 执行入口。
 - 保留单运行器、幂等请求与持久历史语义；历史损坏不能绕过记录继续调度。
 - 未知积分或奖励不能变成零；余额差额、脚本退出码不能证明到账，只采集上游明确的奖励事件。

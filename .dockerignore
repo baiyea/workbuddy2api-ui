@@ -9,6 +9,7 @@
 !patches/**
 !scripts/
 !scripts/overlay.py
+!scripts/daily_deps.py
 !scripts/check.sh
 !scripts/acceptance.sh
 !console/

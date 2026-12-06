@@ -346,13 +346,16 @@ func TestCoreTaskScheduleUsesAssignedRunnerAndCoreLifecycle(t *testing.T) {
 	if err != nil || tasks == nil || history == nil {
 		t.Fatalf("task initialization: %v", err)
 	}
-	callback(ctx, "checkin", time.Now()) // Empty real scheduler, no account or network work.
+	if err := sch.SetDailyEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	callback(ctx, scheduler.DailyID, time.Now()) // Empty real scheduler, no account or network work.
 	rows, _, err := history.Page("", 20)
 	if err != nil || len(rows) != 1 || rows[0].Status != "skipped" || rows[0].Source != "scheduled" {
 		t.Fatalf("callback did not use assigned runner: %+v %v", rows, err)
 	}
 	cancel()
-	if _, err := tasks.StartManual("checkin", "request-1234567890"); err != context.Canceled {
+	if _, err := tasks.StartManual(scheduler.DailyID, "request-1234567890"); err != context.Canceled {
 		t.Fatalf("core lifecycle not propagated: %v", err)
 	}
 }
@@ -397,7 +400,7 @@ func TestCorruptTaskHistorySkipsSchedulesAndPreservesPublic(t *testing.T) {
 	if taskErr == nil || tasks != nil || history != nil || callback == nil {
 		t.Fatal("corrupt history silently enabled tasks")
 	}
-	callback(ctx, "checkin", time.Now())
+	callback(ctx, scheduler.DailyID, time.Now())
 	public := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(418) })
 	h, err := wrapCore(ctx, cfg, nil, nil, sch, public, tasks, history, taskErr)
 	if err != nil {

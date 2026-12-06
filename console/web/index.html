@@ -37,11 +37,28 @@
    <div class="section-title"><h2>已连接账号</h2><span class="muted small">每 15 秒刷新本地状态</span></div>
    <div class="panel table-wrap"><table><thead><tr><th>账号 / 版本</th><th>状态</th><th>积分快照</th><th>成功 / 错误</th><th>在途</th><th>限制与说明</th><th class="account-action" scope="col">操作</th></tr></thead><tbody id="accounts-body"></tbody></table><p id="accounts-empty" class="empty">还没有账号。点击上方「浏览器授权」开始。</p></div><p class="muted small">积分为最近观测值；未查询时显示「待确认」。同账号重新授权会更新凭据，保留现有限流记录。</p>
   </section>
-  <section class="page" data-page="tasks" hidden><div class="page-heading"><div><p class="eyebrow">AUTOMATION</p><h1>自动任务</h1><p class="muted">配置与下次执行时间来自核心调度器；立即执行覆盖全部符合条件账号。</p></div><button id="task-refresh" class="secondary">↻ 刷新任务</button></div>
-   <p id="task-live" class="muted small" role="status" aria-live="polite">尚未读取任务状态</p><div id="task-list" class="task-grid"></div>
-   <div class="section-title"><h2>最近执行记录</h2><span class="muted small">结果来自模拟或实际 core 的结构化观察</span></div>
-   <div class="panel table-wrap"><table><thead><tr><th>任务</th><th>状态</th><th>开始时间</th><th>来源</th><th>操作</th></tr></thead><tbody id="task-history-body"></tbody></table><p id="task-history-empty" class="empty">还没有任务记录。</p></div><button id="task-more" class="secondary task-more" hidden>加载更早记录</button>
+  <section class="page" data-page="tasks" hidden><div class="page-heading"><div><p class="eyebrow">AUTOMATION</p><h1>自动任务</h1><p class="muted">启用后自动按北京时间运行，也可手动运行整轮任务。</p></div><button id="task-refresh" class="secondary">↻ 刷新任务</button></div>
+   <p id="task-live" class="muted small" role="status">正在读取任务状态…</p>
+   <article id="task-list" class="panel task-card" hidden>
+    <div class="task-card-heading">
+     <h2>WorkBuddy-Daily</h2>
+     <div class="task-actions">
+      <button id="task-enabled" class="quiet" role="switch" aria-label="启用 WorkBuddy-Daily" aria-checked="false" disabled>已禁用</button>
+      <button id="task-run" class="primary" disabled>立即运行</button>
+     </div>
+    </div>
+    <dl class="task-schedule">
+     <div><dt>每日执行时间（北京时间）</dt><dd id="task-times"></dd></div>
+     <div><dt>下次运行</dt><dd id="task-next"></dd></div>
+     <div><dt>运行范围</dt><dd>国内及国际可用账号</dd></div>
+    </dl>
+    <div class="task-recent"><span>最近执行</span><span id="task-latest" role="status"></span><button id="task-latest-detail" class="quiet" hidden>查看详情</button></div>
+    <p class="task-note small">“成功”仅表示上游确认签到成功或今日已签到。其他任务的进度与已确认积分见执行详情。</p>
+    <p id="task-progress" class="small" hidden></p>
+   </article>
    <article id="task-detail" class="panel task-detail" hidden><div class="section-title"><h2 id="task-detail-title">执行详情</h2><button id="task-detail-close" class="quiet">关闭</button></div><p id="task-detail-meta" class="muted small"></p><pre id="task-accounts" class="task-accounts"></pre><h3>脱敏日志摘要</h3><pre id="task-log" class="task-log"></pre><p id="task-log-truncated" class="muted small" hidden>日志已按服务端上限截断。</p></article>
+   <div class="section-title"><h2>最近执行记录</h2><span class="muted small">含旧任务历史</span></div>
+   <div class="panel table-wrap"><table><thead><tr><th>任务</th><th>状态</th><th>开始时间</th><th>来源</th><th>操作</th></tr></thead><tbody id="task-history-body"></tbody></table><p id="task-history-empty" class="empty">还没有任务记录。</p></div><button id="task-more" class="secondary task-more" hidden>加载更早记录</button>
   </section>
   <section class="page" data-page="chat" hidden><div class="page-heading"><div><p class="eyebrow">PLAYGROUND</p><h1>让模型回答一个问题</h1><p class="muted">真实请求经过同一账号池。对话只保留在当前页面，刷新即清空。</p></div><button id="clear-chat" class="secondary">清空对话</button></div>
    <div class="panel chat-panel"><div class="protocol-row"><div class="protocol-switch" role="group" aria-label="对话协议"><button id="chat-openai" data-protocol="openai" aria-pressed="true">OpenAI</button><button id="chat-anthropic" data-protocol="anthropic" aria-pressed="false">Anthropic · Beta 测试</button></div><span class="muted small">切换协议会清空当前对话</span></div>

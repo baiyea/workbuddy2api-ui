@@ -5,8 +5,9 @@ COPY upstream.lock ./
 COPY upstream ./upstream
 COPY extensions ./extensions
 COPY patches ./patches
-COPY scripts/overlay.py ./scripts/overlay.py
-RUN python3 scripts/overlay.py prepare --output /build/core
+COPY scripts/overlay.py scripts/daily_deps.py ./scripts/
+RUN python3 scripts/overlay.py prepare --output /build/core \
+    && python3 scripts/daily_deps.py /build/core
 WORKDIR /build/core
 RUN go mod download
 ARG TARGETOS
@@ -39,7 +40,9 @@ COPY --from=build /out/credit /app/credit
 COPY --from=build /out/trial /app/trial_bin
 COPY --from=build /out/activity /app/activity_bin
 COPY --from=build /build/core/checkin.sh /build/core/login.sh /build/core/signin.sh /build/core/credit.sh /build/core/trial.sh /app/
-COPY --from=build /build/core/scripts/ /app/scripts/
+COPY --from=build /build/core/scripts/daily.py /build/core/scripts/daily_http.py /build/core/scripts/global_region.py /app/scripts/
+COPY --from=build /build/core/third_party/workbuddy_daily/ /app/third_party/workbuddy_daily/
+RUN python3 -I -S -B -c 'import sys; sys.path[:0]=["third_party/workbuddy_daily/deps","scripts"]; import requests, websocket, daily, daily_http'
 RUN sed -i 's/\r$//' /app/*.sh /app/scripts/*.py && chmod 755 /app/*.sh /app/scripts/*.py
 USER root
 EXPOSE 7863
