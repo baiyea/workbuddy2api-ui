@@ -141,7 +141,15 @@ func TestRemoveAccount(t *testing.T) {
 		t.Fatal("incorrect pool after removal")
 	}
 	s := scheduler.New(scheduler.Config{Pool: p, Upstream: c})
-	task, err := s.ExecuteTask(context.Background(), "keepalive")
+	if err := s.OpenDaily(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDailyEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	p.Disable("two", "fixture")
+	task, err := s.ExecuteTask(context.Background(), scheduler.DailyID)
+	p.ReviveDisabled("two")
 	if err != nil || len(task.Accounts) != 1 || task.Accounts[0].UID != "two" {
 		t.Fatal(task, err)
 	}

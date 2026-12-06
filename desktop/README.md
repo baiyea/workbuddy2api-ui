@@ -1,6 +1,6 @@
 # wb2api-desktop 桌面运行器
 
-Windows/macOS 托盘应用，在本机启动同一套 core、console 和六类任务。页面由默认浏览器打开，监听地址仅为 `127.0.0.1`。关闭浏览器不会停止服务；通过托盘退出，才停止应用管理的服务和任务。已有 Docker 部署入口保持独立。
+Windows/macOS 托盘应用，在本机启动同一套 core 和 console。自动任务采用 [WorkBuddy-Daily](https://github.com/L0NE-6/WorkBuddy-Daily)，默认关闭。页面由默认浏览器打开，监听地址仅为 `127.0.0.1`。关闭浏览器不会停止服务。通过托盘退出，才停止应用管理的服务和任务。已有 Docker 部署入口保持独立。
 
 ## 使用者
 
@@ -84,7 +84,7 @@ git push origin v0.1.0
 
 构建脚本读取本仓库冻结快照，经 `scripts/overlay.py prepare` 物化到新临时目录，使用 `CGO_ENABLED=0` 和目标 `GOOS/GOARCH` 编译 core、console，不修改 `upstream/`。全部阶段成功后才替换 `desktop/resources/runtime/`；普通替换失败恢复旧目录。若构建进程在替换期间被强制结束，保留的 `runtime.previous/` 需人工检查，不会自动删除后继续。
 
-Python 使用 [Python Build Standalone 固定发行版](https://github.com/astral-sh/python-build-standalone/releases/tag/20261003)。三个归档 URL、上游发布的 SHA-256、证书 wheel 和许可证源码包都记录在 `python-runtime.lock.json`；先验证摘要再解包。证书取自锁定的 certifi wheel，只复制 CA 文件和许可证，不运行 pip、不安装依赖。更新 Python/证书应显式更新锁文件并重新构建验收。
+Python 使用 [Python Build Standalone 固定发行版](https://github.com/astral-sh/python-build-standalone/releases/tag/20261003)。三个归档 URL、上游发布的 SHA-256、证书 wheel 和许可证源码包都记录在 `python-runtime.lock.json`。CA 文件及许可证取自锁定的 certifi wheel。WorkBuddy-Daily 依赖与 Docker 共用[锁定清单](../extensions/third_party/workbuddy_daily_wheels.json)，构建期校验摘要后解包，保留包内许可证。构建和运行均无需 pip。更新 Python、证书或任务依赖时应显式更新对应锁文件并重新验收。
 
 下载缓存默认在 `.build/desktop-cache/`，可用 `--cache-dir PATH` 指定。缓存每次都会检查摘要；错误缓存直接报错，不会静默接受或覆盖。缓存齐备且 Go 模块已下载时，资源准备不需要再次下载 Python。`--output PATH` 可写入单独验证目录。不要并行运行多个写入同一输出目录的准备命令。
 
@@ -100,7 +100,8 @@ resources/runtime/
 │   ├── bin/python3              # macOS
 │   ├── python.exe               # Windows（仅对应平台存在）
 │   └── cacert.pem
-├── scripts/                     # school/cat 与其共享模块，来自物化源码
+├── scripts/                     # 任务入口、HTTP 模块与地区模块
+├── third_party/workbuddy_daily/ # 打补丁后的原生脚本、排程来源、许可和 deps/
 └── licenses/                    # 项目、上游来源、Python 依赖和证书许可证
 ```
 
@@ -128,7 +129,7 @@ cargo test --manifest-path desktop/Cargo.toml --test runtime -- --ignored
 
 打包单测使用临时目录和小型本地归档，不下载依赖、不读取真实凭据，覆盖摘要拒绝、解压越界拒绝、内部符号链接、三平台资源路径与发布后的目标清单、脚本范围，以及失败替换时旧资源保留。
 
-原生目标准备时会实际运行随包 Python，导入 `ssl`、`hashlib`、`urllib.request` 和全部生产任务模块，并检查可加载 CA；只导入，不请求上游。交叉目标只完成构建和资源布局检查，输出明确的未执行提示。
+原生目标准备时会以 `-I -S -B` 运行随包 Python，检查 CA，导入标准库、requests、websocket 和任务入口模块。导入检查不会启动任务或请求上游。交叉目标只完成构建和资源布局检查，输出明确的未执行提示。
 
 单测、Python 导入验证和交叉编译都不等于 Windows/macOS 安装后端到端通过，也不证明真实账号授权或任务奖励到账。运行器、浏览器登录、退出清理和数据保留需由隔离集成验收补充记录。
 

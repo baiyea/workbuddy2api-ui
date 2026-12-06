@@ -20,7 +20,7 @@ import (
 type TaskInfo struct {
 	ID       string     `json:"id"`
 	Enabled  bool       `json:"enabled"`
-	Hours    []int      `json:"hours"`
+	Times    []string   `json:"times"`
 	Timezone string     `json:"timezone"`
 	NextAt   *time.Time `json:"next_at"`
 }
@@ -28,132 +28,38 @@ type Balance struct {
 	Value      int64     `json:"value"`
 	ObservedAt time.Time `json:"observed_at"`
 }
+type AssignedTask struct {
+	StreakDays *int64 `json:"streak_days,omitempty"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Current    *int64 `json:"current"`
+	Target     *int64 `json:"target"`
+	Reward     *int64 `json:"reward"`
+}
+
+type ExecutionStep struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
 type AccountResult struct {
-	UID    string   `json:"uid"`
-	Status string   `json:"status"`
-	Detail string   `json:"detail"`
-	Before *Balance `json:"before"`
-	After  *Balance `json:"after"`
-	Reward *int64   `json:"reward"`
+	Steps        []ExecutionStep `json:"steps,omitempty"`
+	Tasks        []AssignedTask  `json:"tasks,omitempty"`
+	TasksPartial bool            `json:"tasks_partial,omitempty"`
+	Done         *int64          `json:"done,omitempty"`
+	Total        *int64          `json:"total,omitempty"`
+	UID          string          `json:"uid"`
+	Status       string          `json:"status"`
+	Detail       string          `json:"detail"`
+	Before       *Balance        `json:"before"`
+	After        *Balance        `json:"after"`
+	Reward       *int64          `json:"reward"`
 }
 type TaskResult struct {
 	Accounts     []AccountResult `json:"accounts"`
 	Log          string          `json:"log"`
 	LogTruncated bool            `json:"log_truncated"`
-}
-
-func (s *Scheduler) taskID(k taskKind) string {
-	switch k {
-	case taskCheckin:
-		return "checkin"
-	case taskTravel:
-		return "travel"
-	case taskActivity:
-		return "activity"
-	case taskKeepalive:
-		return "keepalive"
-	case taskSchool:
-		return "school"
-	case taskCat:
-		return "cat"
-	}
-	return ""
-}
-
-func (s *Scheduler) TaskCatalog(now time.Time) []TaskInfo {
-	tasks := []TaskInfo{
-		{ID: "checkin", Enabled: !s.cfg.CheckinDisabled, Hours: s.cfg.CheckinHours},
-		{ID: "travel", Enabled: !s.cfg.TravelDisabled, Hours: s.cfg.TravelHours},
-		{ID: "activity", Enabled: !s.cfg.ActivityDisabled, Hours: s.cfg.ActivityHours},
-		{ID: "keepalive", Enabled: !s.cfg.KeepaliveDisabled, Hours: s.cfg.KeepaliveHours},
-		{ID: "school", Enabled: !s.cfg.SchoolDisabled, Hours: s.cfg.SchoolHours},
-		{ID: "cat", Enabled: !s.cfg.CatDisabled, Hours: s.cfg.CatHours},
-	}
-	for i := range tasks {
-		v := &tasks[i]
-		v.Timezone = "Asia/Shanghai"
-		v.Hours = append([]int{}, v.Hours...)
-		if v.Enabled {
-			at := nextFire(now.In(cstZone), v.Hours)
-			if !at.IsZero() {
-				v.NextAt = &at
-			}
-		}
-	}
-	return tasks
-}
-
-func (s *Scheduler) ExecuteTask(ctx context.Context, taskID string) (TaskResult, error) {
-	found := false
-	for _, v := range s.TaskCatalog(time.Now()) {
-		if v.ID == taskID {
-			found = true
-			if !v.Enabled {
-				return TaskResult{}, errors.New("task disabled")
-			}
-		}
-	}
-	if !found {
-		return TaskResult{}, errors.New("unknown task")
-	}
-	if err := ctx.Err(); err != nil {
-		return TaskResult{}, err
-	}
-	s.executeMu.Lock()
-	defer s.executeMu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return TaskResult{}, err
-	}
-	result := TaskResult{Accounts: []AccountResult{}}
-	if s.cfg.Pool == nil {
-		return result, nil
-	}
-	s.observationMu.Lock()
-	s.observation = &taskObservation{ctx: ctx, result: &result}
-	s.observationMu.Unlock()
-	defer func() { s.observationMu.Lock(); s.observation = nil; s.observationMu.Unlock() }()
-	switch taskID {
-	case "checkin":
-		outcomes, err := s.CheckinAll()
-		for _, v := range outcomes {
-			r := AccountResult{UID: v.UID, Status: "unknown", Detail: "result_unconfirmed"}
-			switch v.Status {
-			case CheckinOK:
-				r.Status, r.Detail = "success", "checkin_complete"
-			case CheckinAlready:
-				r.Status, r.Detail = "skipped", "already_claimed"
-			case CheckinFail:
-				r.Status, r.Detail = "failed", "checkin_failed"
-			case CheckinSkipped:
-				r.Status, r.Detail = "skipped", "ineligible"
-				switch v.Detail {
-				case "disabled", "global":
-					r.Detail = v.Detail
-				case "no credentials":
-					r.Detail = "no_credentials"
-				}
-			}
-			if v.Credits != nil {
-				r.After = &Balance{Value: *v.Credits, ObservedAt: time.Now()}
-			}
-			result.Accounts = append(result.Accounts, r)
-		}
-		return result, err
-	case "travel":
-		s.RunTravelNow()
-	case "activity":
-		s.RunActivityNow()
-	case "keepalive":
-		s.RunKeepaliveNow()
-	case "school":
-		s.RunSchoolNow()
-	case "cat":
-		s.RunCatNow()
-	}
-	s.observationMu.Lock()
-	err := s.observation.err
-	s.observationMu.Unlock()
-	return result, err
 }
 
 type taskObservation struct {

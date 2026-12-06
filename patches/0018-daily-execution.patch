@@ -1,0 +1,135 @@
+--- a/third_party/workbuddy_daily/workbuddy_daily.py
++++ b/third_party/workbuddy_daily/workbuddy_daily.py
+@@ -1591,16 +1591,20 @@
+ def _run_cloud_task(label, codes, fn, log, snapshot=None):
+     """执行一个云端子任务；快照确认无需动作时不发任何上游请求。"""
+     if not want(*codes):
++        _credits.tasks.step(label, "skipped")
+         log("   ⏭️ %s: 按配置跳过" % label)
+         return None
+     reason = _task_snapshot_group_skip_reason(snapshot, codes)
+     if reason:
++        _credits.tasks.step(label, "skipped")
+         log("   ⏭️ %s: 快照跳过（%s）" % (label, reason))
+         return None
+     try:
+         result = fn()
++        _credits.tasks.step(label, "called")
+     except Exception as exc:
+         log("   ⚠️ %s 异常: %s" % (label, str(exc)[:80]))
++        _credits.tasks.step(label, "error")
+         return None
+     if REPORT_GAP > 0:
+         time.sleep(REPORT_GAP)
+@@ -2664,6 +2668,7 @@
+     def after_sign():
+         if not retry_only:
+             t_daily_activity(s, uid, nick, log)
++            _credits.tasks.step("活跃上报", "called")
+ 
+     def handle_inconclusive_retry(reason):
+         """消费已到点的补签轮次，避免网络异常后每个 cron 重复请求。"""
+@@ -6780,6 +6785,7 @@
+         s, uid, nick, log,
+         initial_state=(_task_snapshot_prog(task_snapshot, "first_buddy")
+                        if first_row is not None else (None, None, None)))
++    _credits.tasks.step("领取Buddy", "called")
+     accept_rows = desktop_rows if desktop_snapshot_ok else None
+     t_accept_all(
+         s, uid, nick, log, rows=accept_rows,
+@@ -6831,12 +6837,15 @@
+             t_travel_blindbox_cycle(
+                 s, uid, nick, log,
+                 do_travel=want("travel"), do_blindbox=want("blindbox"))
++            _credits.tasks.step("猫猫旅行与盲盒", "called")
+         except Exception as e:
+             log("   ⚠️旅行/盲盒异常: %s" % str(e)[:80])
++            _credits.tasks.step("猫猫旅行与盲盒", "error")
+         if REPORT_GAP > 0:
+             time.sleep(REPORT_GAP)
+     else:
+         log("   ⏭️ 旅行/盲盒: 按配置跳过")
++        _credits.tasks.step("猫猫旅行与盲盒", "skipped")
+     streak_days_for_redeem = streak.get("days")
+     makeup_days = _run("补签", ["makeup"], lambda: t_makeup(s, uid, nick, log))
+     if makeup_days is not None:
+@@ -6853,6 +6862,7 @@
+     # 领奖：按进度补领，不依赖 accept_status 的瞬时状态
+     log("  🎁 ── 领奖 ──")
+     claim_ready_tasks(s, log)
++    _credits.tasks.step("扫描并领取达标奖励", "called")
+     # issue #44：推送里给出本轮操作前/后的积分与差值
+     credit_after = {}
+     queryCredits(s, credit_after)
+--- a/third_party/workbuddy_daily/workbuddy_intl_daily.py
++++ b/third_party/workbuddy_daily/workbuddy_intl_daily.py
+@@ -1441,11 +1441,13 @@
+         if growth_task_is_claimed(row):
+             _progress["done"] += 1
+             log_fn("   ✅%s: 已领取" % label)
++            _credits.tasks.step(label, "skipped")
+             results.append((task_code, "已领取"))
+             continue
+         if row.get("_source") == "mp":
+             log_fn("   ⏭️%s: 仅小程序口径下发，当前不伪造 MP 事件" % label)
+             results.append((task_code, "仅 MP 下发，未执行"))
++            _credits.tasks.step(label, "skipped")
+             continue
+         if task_code in CLIENT_ONLY_GROWTH_TASKS:
+             status = growth_task_status(row)
+@@ -1454,23 +1456,27 @@
+             else:
+                 note = "需客户端绑定微信"
+             log_fn("   ⚠️%s: %s，本轮不伪造完成" % (label, note))
++            _credits.tasks.step(label, "skipped")
+             results.append((task_code, note))
+             continue
+         if growth_task_is_locked(row):
+             log_fn("   ⏭️%s: 未解锁（%s）" % (
+                 label, str(row.get("valid_start") or row.get("unlock_at") or "见任务页")[:10]))
+             results.append((task_code, "未解锁"))
++            _credits.tasks.step(label, "skipped")
+             continue
+         if growth_task_is_ready(row):
+             claim_ok, claim_note = claim_growth_task(token, uid, task_code)
+             if claim_ok:
+                 _progress["done"] += 1
++            _credits.tasks.step(label, "claimed" if claim_ok else "unknown")
+             log_fn("   %s%s: %s" % ("🎁" if claim_ok else "⚠️", label, claim_note))
+             results.append((task_code, claim_note))
+             continue
+         if not experimental:
+             state = growth_task_progress_text(row)
+             note = "国际版上游未开放自动任务事件，只读（%s）" % state
++            _credits.tasks.step(label, "read")
+             log_fn("   ℹ️%s: %s" % (label, note))
+             results.append((task_code, note))
+             continue
+@@ -2201,13 +2207,16 @@
+                 _credits.tasks.item("sign", "每日签到")
+             if available and active and not checked:
+                 claim_ok, message = claim_daily(account["token"], account["uid"])
++                _credits.tasks.step("每日签到", "called" if claim_ok else "unknown")
+                 log("   %s 领取: %s" % ("✅" if claim_ok else "❌", message))
+             else:
+                 message = note
++                _credits.tasks.step("每日签到", "skipped" if available else "unknown")
+             status = ("success" if claim_ok or (available and checked) else
+                       "failed" if available and active else "unknown")
+             report_ok, report_note = report_activity(account["token"], account["uid"])
+             log("   %s 活跃上报: %s" % ("✅" if report_ok else "⚠️", report_note))
++            _credits.tasks.step("活跃上报", "confirmed" if report_ok else "unknown")
+             if NO_KEEPALIVE:
+                 keep_ok, keep_note = False, "已跳过（--no-keepalive）"
+                 web_ok, web_note = False, "已跳过（--no-keepalive）"
+@@ -2215,8 +2224,10 @@
+                 keep_ok, keep_note = keepalive(account["token"], account["uid"])
+                 keep_icon = "✅" if keep_ok else ("ℹ️" if "非账号风控" in str(keep_note) else "⚠️")
+                 log("   %s 保活: %s" % (keep_icon, keep_note))
++                _credits.tasks.step("账号保活", "confirmed" if keep_ok else "unknown")
+                 web_ok, web_note = web_conversation(account["token"], account["uid"])
+                 log("   %s 网页会话: %s" % ("✅" if web_ok else "⚠️", web_note))
++                _credits.tasks.step("网页对话", "confirmed" if web_ok else "unknown")
+             message = day_completed_note(message, available, active, checked,
+                                          claim_ok, report_ok, web_ok)
+             task_results = []

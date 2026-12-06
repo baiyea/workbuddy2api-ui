@@ -270,6 +270,10 @@ func newCoreTasks(ctx context.Context, cfg *Config, sch *scheduler.Scheduler) (*
 		log.Print("task_history_unavailable")
 		return nil, nil, err
 	}
+	if err := sch.OpenDaily(filepath.Join(filepath.Dir(cfg.StateFile), "tasks")); err != nil {
+		log.Print("task_settings_unavailable")
+		return nil, nil, err
+	}
 	return taskrun.NewRunner(ctx, history, sch.TaskCatalog, sch.ExecuteTask), history, nil
 }
 

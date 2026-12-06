@@ -144,6 +144,14 @@ trap cleanup EXIT
 
 create_volumes "$fresh_project"
 build_images "$fresh_project" "$fresh_port"
+# Offline contract checks against both shipped native mains and their actual dependencies.
+docker run --rm -i --network none --entrypoint python3 "$core_image" -I -S -B -c '
+import sys,unittest
+sys.path.insert(0,"/app/scripts")
+__file__="/app/scripts/test_daily.py"
+exec(compile(sys.stdin.read(), __file__, "exec"))
+unittest.main(argv=["daily-contract"])
+' < "$repo_root/extensions/scripts/test_daily.py"
 # Exercise the packaged entrypoint, including failure before the command is run.
 docker run --rm --platform linux/amd64 --network none --entrypoint /bin/sh "$core_image" -ec '
   touch /app/data/existing
@@ -186,6 +194,9 @@ import json,os
 assert json.load(open("/app/config.json")) == {}
 assert not os.listdir("/app/auths")
 assert "MIT License" in open("/app/LICENSE").read()
+for name in ("LICENSE","NOTICE.md","SOURCE.json","workbuddy_daily.py","workbuddy_intl_daily.py","deps/wheels.json"):
+    assert os.path.getsize("/app/third_party/workbuddy_daily/"+name)>0
+assert not os.path.exists("/app/scripts/test_daily.py")
 for name in ("LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.md", "SOURCE.json"):
     assert open("/app/licenses/relaykit/" + name).read().strip(), name
 source=json.load(open("/app/licenses/relaykit/SOURCE.json"))
@@ -416,18 +427,36 @@ assert reply["usage"] == {"input_tokens":1,"output_tokens":1}
 curl --noproxy '*' -fsS -b "$cookie_file" "http://127.0.0.1:$legacy_port/admin/tasks" | python3 -c '
 import json,sys
 body=json.load(sys.stdin)
-checkin=next(task for task in body["items"] if task["id"] == "checkin")
-assert checkin["enabled"] is True and body["active_run"] is None
-assert checkin["hours"] == [4]
-assert all(task["enabled"] is False for task in body["items"] if task["id"] != "checkin")
+task,=body["items"]
+assert task["id"]=="workbuddy_daily" and task["enabled"] is False and body["active_run"] is None
+assert task["times"]==["07:17","12:17","23:37"] and task["next_at"] is None
 '
 [[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' -b "$cookie_file" \
   -H "Origin: http://127.0.0.1:$legacy_port" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
-  --data '{"request_id":"disabled-task-acceptance"}' "http://127.0.0.1:$legacy_port/admin/tasks/travel/runs")" == "409" ]]
+  --data '{"request_id":"disabled-task-acceptance"}' "http://127.0.0.1:$legacy_port/admin/tasks/workbuddy_daily/runs")" == "409" ]]
+# Install the offline transport only in this isolated data volume.
+compose_for "$legacy_project" "$legacy_port" exec -T core sh -ec 'cat > /app/data/test_daily.py' < "$repo_root/extensions/scripts/test_daily.py"
+compose_for "$legacy_project" "$legacy_port" exec -T core sh -ec 'tr -d "\r" > /app/data/mock_daily.py; chmod 755 /app/data/mock_daily.py' < "$repo_root/deploy/mock_daily.py"
+curl --noproxy '*' -fsS -b "$cookie_file" "http://127.0.0.1:$legacy_port/admin/tasks/snapshot" | python3 -c '
+import json,sys
+a=json.load(sys.stdin)["accounts"][0]
+assert not a.get("steps") and a["reward"] is None
+assert any(t["id"]=="growth:first_chat" and t["status"]=="claimed" and t["reward"] is None for t in a["tasks"])
+'
+curl --noproxy '*' -fsS -b "$cookie_file" "http://127.0.0.1:$legacy_port/admin/tasks" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+assert not d["items"][0]["enabled"] and not d["active_run"]
+assert all(r["task_id"]!="workbuddy_daily" for r in d["latest_runs"])
+'
+
+curl --noproxy '*' -fsS -b "$cookie_file" -H "Origin: http://127.0.0.1:$legacy_port" \
+  -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' --data '{"enabled":true}' \
+  "http://127.0.0.1:$legacy_port/admin/tasks/workbuddy_daily/enabled" | python3 -c 'import sys,json;assert json.load(sys.stdin)["enabled"] is True'
 request_id="acceptance-run-$suffix"
 run_json="$(curl --noproxy '*' -fsS -b "$cookie_file" -H "Origin: http://127.0.0.1:$legacy_port" \
   -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' --data "{\"request_id\":\"$request_id\"}" \
-  "http://127.0.0.1:$legacy_port/admin/tasks/checkin/runs")"
+  "http://127.0.0.1:$legacy_port/admin/tasks/workbuddy_daily/runs")"
 run_id="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["id"])' "$run_json")"
 for _ in {1..100}; do
   run_json="$(curl --noproxy '*' -fsS -b "$cookie_file" "http://127.0.0.1:$legacy_port/admin/task-runs/$run_id")"
@@ -437,8 +466,15 @@ done
 python3 -c '
 import json,sys
 run=json.loads(sys.argv[1])
-assert run["status"] == "skipped" and run["request_id"] == sys.argv[2]
-assert run["accounts"] == [{"uid":"mock","status":"skipped","detail":"global","before":None,"after":None,"reward":None}]
+assert run["status"] == "success" and run["request_id"] == sys.argv[2]
+a,=run["accounts"]
+assert a["uid"]=="mock" and a["status"]=="success" and a["detail"]=="daily_complete"
+assert a["reward"]==12 and a["before"]["value"]==a["after"]["value"]==0 and a["done"]==a["total"]==1
+assert {"name":"每日签到","status":"called"} in a["steps"]
+items={row["id"]:row for row in a["tasks"]}
+assert items["sign"]["reward"]==12
+assert items["growth:first_chat"]["status"]=="claimed" and items["growth:first_chat"]["reward"] is None
+assert "mock-token" not in sys.argv[1] and "mock-refresh" not in sys.argv[1]
 ' "$run_json" "$request_id"
 legacy_key_digest="$(compose_for "$legacy_project" "$legacy_port" exec -T core sha256sum /run/wb2a/keys.json | cut -d' ' -f1)"
 compose_for "$legacy_project" "$legacy_port" up -d --force-recreate --wait --no-build
@@ -448,8 +484,31 @@ login_json="$(curl --noproxy '*' -fsS -c "$cookie_file" -H "Origin: http://127.0
 curl --noproxy '*' -fsS -b "$cookie_file" "http://127.0.0.1:$legacy_port/admin/task-runs/$run_id" | python3 -c '
 import json,sys
 run=json.load(sys.stdin)
-assert run["id"] == sys.argv[1] and run["status"] == "skipped" and run["finished_at"] is not None
-' "$run_id"
+assert run == json.loads(sys.argv[1]) and run["finished_at"] is not None
+' "$run_json"
+run_day="$(python3 -c '
+from datetime import datetime, timedelta, timezone
+import json,sys
+start=datetime.fromisoformat(json.loads(sys.argv[1])["started_at"].replace("Z","+00:00"))
+print(start.astimezone(timezone(timedelta(hours=8))).date())
+' "$run_json")"
+curl --noproxy '*' -fsS -b "$cookie_file" "http://127.0.0.1:$legacy_port/admin/tasks/snapshot" | python3 -c '
+import json,sys
+a,=json.load(sys.stdin)["accounts"]
+assert a["uid"]=="mock" and a["tasks"] and not a.get("steps") and a["reward"] is None
+'
+curl --noproxy '*' -fsS -b "$cookie_file" "http://127.0.0.1:$legacy_port/admin/tasks/day?date=$run_day" | python3 -c '
+import json,sys
+day=json.load(sys.stdin)
+assert day["date"]==sys.argv[2] and "mock" in day["uids"]
+run,=[r for r in day["items"] if r["task_id"]=="workbuddy_daily"]
+assert run==dict(json.loads(sys.argv[1]), log="")
+' "$run_json" "$run_day"
+curl --noproxy '*' -fsS -b "$cookie_file" "http://127.0.0.1:$legacy_port/admin/tasks" | python3 -c '
+import json,sys
+task,=json.load(sys.stdin)["items"]
+assert task["enabled"] and task["next_at"]
+'
 legacy_after="$(compose_for "$legacy_project" "$legacy_port" exec -T core sh -eu -c \
   'sha256sum /app/auths/workbuddy-mock.json /app/data/console-keys.json | cut -d " " -f1')"
 [[ "$legacy_before" == "$legacy_after" ]]

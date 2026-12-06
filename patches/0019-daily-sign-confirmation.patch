@@ -1,0 +1,38 @@
+diff --git a/third_party/workbuddy_daily/workbuddy_daily.py b/third_party/workbuddy_daily/workbuddy_daily.py
+--- a/third_party/workbuddy_daily/workbuddy_daily.py
++++ b/third_party/workbuddy_daily/workbuddy_daily.py
+@@ -2318,8 +2318,13 @@
+     完全不同的指标——日志/推送里一律写作「签到连签」以免混淆（issue #21）。
+     """
+     try:
+-        return (s.post(BASE + "/v2/billing/meter/checkin-activity-status", json={}, timeout=20,
+-                       verify=False).json().get("data") or {})
++        response = s.post(BASE + "/v2/billing/meter/checkin-activity-status", json={}, timeout=20,
++                          verify=False)
++        payload = response.json()
++        if response.status_code != 200 or str(payload.get("code")) not in ("0", "200"):
++            return {}
++        data = payload.get("data")
++        return data if isinstance(data, dict) else {}
+     except Exception:
+         return {}
+ 
+diff --git a/third_party/workbuddy_daily/workbuddy_intl_daily.py b/third_party/workbuddy_daily/workbuddy_intl_daily.py
+--- a/third_party/workbuddy_daily/workbuddy_intl_daily.py
++++ b/third_party/workbuddy_daily/workbuddy_intl_daily.py
+@@ -1624,9 +1624,12 @@
+     payload = json_of(response)
+     code = payload.get("code")
+     data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+-    available = response.status_code == 200 and code == 0
+-    active = bool(data.get("active"))
+-    checked = bool(data.get("today_checked_in", data.get("todayCheckedIn")))
++    active_flag = data.get("active")
++    checked_flag = data.get("today_checked_in", data.get("todayCheckedIn"))
++    available = (response.status_code == 200 and type(code) is int and code == 0
++                 and active_flag in (None, False, True) and checked_flag in (None, False, True))
++    active = active_flag in (True, 1)
++    checked = checked_flag in (True, 1)
+     if not available:
+         note = "活动未开放（%s）" % claim_label(code, first_text(payload.get("msg"), payload.get("message")) or "HTTP %s" % response.status_code)
+     elif checked:

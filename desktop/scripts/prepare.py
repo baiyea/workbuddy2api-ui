@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Build desktop resources; downloads happen only during this build command."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -11,18 +10,18 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.parse
-import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts'))
+from daily_deps import cached_download, prepare_deps, verify_digest
+
 TARGETS = {
     'aarch64-apple-darwin': ('darwin', 'arm64'),
     'x86_64-apple-darwin': ('darwin', 'amd64'),
     'x86_64-pc-windows-msvc': ('windows', 'amd64'),
 }
-SCRIPTS = ('task_common.py', 'task_runner.py', 'school_open_day_2026.py',
-           'task_events.py', 'global_region.py')
+SCRIPTS = ('daily.py', 'daily_http.py', 'global_region.py')
 
 
 def native_target():
@@ -43,30 +42,6 @@ def target_config(target):
     return {'target': target, 'goos': goos, 'goarch': goarch, 'core': 'core' + suffix,
             'console': 'console' + suffix,
             'python': 'python/python.exe' if suffix else 'python/bin/python3'}
-
-
-def verify_digest(path, expected):
-    with path.open('rb') as stream:
-        actual = hashlib.file_digest(stream, 'sha256').hexdigest()
-    if actual != expected:
-        raise ValueError(f'SHA-256 mismatch for {path.name}: expected {expected}, got {actual}')
-
-
-def cached_download(entry, cache):
-    cache.mkdir(parents=True, exist_ok=True)
-    name = urllib.parse.unquote(Path(urllib.parse.urlparse(entry['url']).path).name)
-    path = cache / name
-    if path.exists():
-        verify_digest(path, entry['sha256'])
-        return path
-    print(f'Downloading locked build dependency: {name}', flush=True)
-    with tempfile.TemporaryDirectory(prefix='download-', dir=cache) as tmp:
-        pending = Path(tmp) / name
-        with urllib.request.urlopen(entry['url'], timeout=120) as response, pending.open('wb') as stream:
-            shutil.copyfileobj(response, stream)
-        verify_digest(pending, entry['sha256'])
-        pending.replace(path)
-    return path
 
 
 def extract_python(archive, digest, destination):
@@ -138,10 +113,11 @@ def smoke_python(stage, config):
         'assert ssl.create_default_context().cert_store_stats()["x509_ca"] > 0; '
         'assert hashlib.sha256(b"desktop").hexdigest(); '
         'sys.path.insert(0, sys.argv[1]); '
-        'import task_common, task_events, school_open_day_2026, task_runner, global_region; '
+        'sys.path.insert(0, "third_party/workbuddy_daily/deps"); '
+        'import requests, websocket, daily, daily_http, global_region; '
         'print("Bundled Python stdlib, CA certificates and task imports: OK")'
     )
-    subprocess.run([str(stage / config['python']), '-s', '-B', '-c', code,
+    subprocess.run([str(stage / config['python']), '-I', '-S', '-B', '-c', code,
                     str(stage / 'scripts')], cwd=stage, env=python_environment(stage), check=True)
 
 
@@ -209,6 +185,8 @@ def prepare(target, cache, output):
         subprocess.run([sys.executable, str(ROOT / 'scripts/overlay.py'), 'prepare',
                         '--output', str(materialized)], cwd=ROOT, check=True)
         copy_scripts(materialized, stage)
+        prepare_deps(materialized, cache)
+        shutil.copytree(materialized / 'third_party/workbuddy_daily', stage / 'third_party/workbuddy_daily')
         copy_relaykit_notices(materialized, stage)
         commit = json.loads((ROOT / 'upstream.lock').read_text())['commit']
         identity = subprocess.check_output([sys.executable, str(ROOT / 'scripts/overlay.py'),

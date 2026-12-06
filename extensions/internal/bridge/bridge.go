@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"sync"
@@ -71,6 +72,9 @@ func New(ctx context.Context, cfg Config) http.Handler {
 	h.mux.HandleFunc("POST /internal/v1/oauth/{id}/region", h.withOwner(h.completeRegion))
 	h.mux.HandleFunc("DELETE /internal/v1/owners/{owner}/flows", h.withOwner(h.cancelOwner))
 	h.mux.HandleFunc("GET /internal/v1/tasks", h.listTasks)
+	h.mux.HandleFunc("GET /internal/v1/tasks/day", h.taskDay)
+	h.mux.HandleFunc("GET /internal/v1/tasks/snapshot", h.snapshotTasks)
+	h.mux.HandleFunc("POST /internal/v1/tasks/"+scheduler.DailyID+"/enabled", h.setDailyEnabled)
 	h.mux.HandleFunc("POST /internal/v1/tasks/{id}/runs", h.startTask)
 	h.mux.HandleFunc("GET /internal/v1/task-runs", h.listTaskRuns)
 	h.mux.HandleFunc("GET /internal/v1/task-runs/{id}", h.getTaskRun)
@@ -177,12 +181,29 @@ func (h *handler) messages(w http.ResponseWriter, r *http.Request) {
 	h.cfg.Public.ServeHTTP(w, req)
 }
 
-func knownTask(id string) bool {
-	switch id {
-	case "checkin", "travel", "activity", "keepalive", "school", "cat":
-		return true
+func (h *handler) setDailyEnabled(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		bridgeError(w, 400, "查询参数无效")
+		return
 	}
-	return false
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.Enabled == nil {
+		bridgeError(w, 400, "请指定启用状态")
+		return
+	}
+	if h.taskUnavailable(w, h.cfg.Scheduler != nil && h.cfg.Tasks != nil && h.cfg.History != nil) {
+		return
+	}
+	if err := h.cfg.Scheduler.SetDailyEnabled(*body.Enabled); err != nil {
+		bridgeError(w, 503, "无法保存自动任务设置")
+		return
+	}
+	writeJSON(w, 200, body)
 }
 
 func (h *handler) taskUnavailable(w http.ResponseWriter, ready bool) bool {
@@ -197,6 +218,23 @@ func (h *handler) taskUnavailable(w http.ResponseWriter, ready bool) bool {
 	return false
 }
 
+func (h *handler) snapshotTasks(w http.ResponseWriter, r *http.Request) {
+	if h.taskUnavailable(w, h.cfg.Scheduler != nil) {
+		return
+	}
+	if len(r.URL.RawQuery) != 0 {
+		bridgeError(w, 400, "查询不接受参数")
+		return
+	}
+	result, err := h.cfg.Scheduler.SnapshotDaily(r.Context())
+	if err != nil && len(result.Accounts) == 0 {
+		bridgeError(w, 503, "账号任务查询暂不可用，请稍后重试")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"accounts": result.Accounts, "observed_at": time.Now().UTC(), "partial": err != nil})
+}
+
 func (h *handler) listTasks(w http.ResponseWriter, r *http.Request) {
 	if len(r.URL.Query()) != 0 {
 		bridgeError(w, 400, "查询参数无效")
@@ -208,7 +246,7 @@ func (h *handler) listTasks(w http.ResponseWriter, r *http.Request) {
 	latest := []taskrun.Run{}
 	seen := map[string]bool{}
 	before := ""
-	for len(seen) < 6 {
+	for !seen[scheduler.DailyID] {
 		page, next, err := h.cfg.History.Page(before, 100)
 		if err != nil {
 			bridgeError(w, 503, "任务记录暂不可用，请稍后重试")
@@ -234,7 +272,7 @@ func (h *handler) startTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if !knownTask(id) {
+	if id != scheduler.DailyID {
 		bridgeError(w, 404, "任务不存在")
 		return
 	}
@@ -327,6 +365,12 @@ func (h *handler) getTaskRun(w http.ResponseWriter, r *http.Request) {
 	if h.taskUnavailable(w, h.cfg.History != nil) {
 		return
 	}
+	if h.cfg.Tasks != nil {
+		if active := h.cfg.Tasks.Active(); active != nil && active.ID == id {
+			writeJSON(w, 200, active)
+			return
+		}
+	}
 	run, ok := h.cfg.History.Get(id)
 	if !ok {
 		bridgeError(w, 404, "运行记录不存在")
@@ -355,4 +399,18 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, out any) bool {
 		return false
 	}
 	return true
+}
+
+func (h *handler) taskDay(w http.ResponseWriter, r *http.Request) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	start, parseErr := time.ParseInLocation(time.DateOnly, q.Get("date"), time.FixedZone("CST", 8*3600))
+	if err != nil || parseErr != nil || len(q) != 1 || len(q["date"]) != 1 || start.After(time.Now()) {
+		bridgeError(w, 400, "日期参数无效")
+		return
+	}
+	if h.taskUnavailable(w, h.cfg.History != nil) {
+		return
+	}
+	items, uids := h.cfg.History.Day(start)
+	writeJSON(w, 200, map[string]any{"date": q.Get("date"), "items": items, "uids": uids})
 }

@@ -70,7 +70,7 @@ test('task request id uses secure random bytes when randomUUID is unavailable', 
 test('task truth and all run statuses are formatted without guessing', () => {
   const {ctx}=logoutFixture(()=>new Promise(()=>{}));
   assert.equal(vm.runInContext("formatTaskAvailability({enabled:false,next_at:null})",ctx),'已禁用');
-  assert.equal(vm.runInContext("formatTaskAvailability({enabled:true,next_at:null})",ctx),'暂不可用 / 未知');
+  assert.equal(vm.runInContext("formatTaskAvailability({enabled:true,next_at:null})",ctx),'已启用');
   for(const [status,label] of Object.entries({running:'运行中',success:'成功',partial_failure:'部分失败',failed:'失败',skipped:'已跳过',interrupted:'已中断（结果未确认）',unknown:'结果未确认'})) {
     ctx.testStatus=status;
     assert.equal(vm.runInContext('formatRunStatus(testStatus)',ctx),label,status);
@@ -90,7 +90,7 @@ function taskFixture(fetch, cryptoImpl={randomUUID:()=> '11111111-2222-4333-8444
     location:{origin:'http://console.test'},AbortController,TextDecoder,TextEncoder,Option:function(text,value){return {textContent:text,value};},
     setInterval(){},clearTimeout(){},setTimeout(){},fetch,crypto:cryptoImpl,navigator:{clipboard:{writeText:async()=>{}}}});
   vm.runInContext(readFileSync(__dirname+'/web/app.js','utf8'),ctx);
-  vm.runInContext("csrf='active-csrf';page='tasks';taskState={items:[{id:'checkin',enabled:true,hours:[9,21],timezone:'Asia/Shanghai',next_at:null}],active_run:null,latest_runs:[]};",ctx);
+  vm.runInContext("csrf='active-csrf';page='tasks';taskState={items:[{id:'workbuddy_daily',enabled:true,times:['07:17','23:37'],timezone:'Asia/Shanghai',next_at:null}],active_run:null,latest_runs:[]};",ctx);
   return {ctx,get};
 }
 
@@ -100,23 +100,23 @@ test('rapid task activation sends once and an unknown response retries the same 
   const response=(status,body)=>({ok:status<400,status,json:async()=>body});
   const {ctx}=taskFixture((url,options={})=>{
     if(url==='/admin/session')return new Promise(()=>{});
-    if(url==='/admin/tasks/checkin/runs') {
+    if(url==='/admin/tasks/workbuddy_daily/runs') {
       postCount++;bodies.push(options.body);
       if(postCount===1)return new Promise((_,reject)=>{firstReject=reject;});
-      return response(202,{id:'run-one',task_id:'checkin',status:'running',accounts:[]});
+      return response(202,{id:'run-one',task_id:'workbuddy_daily',status:'running',accounts:[]});
     }
-    if(url==='/admin/tasks')return response(200,{items:[{id:'checkin',enabled:true,hours:[9,21],timezone:'Asia/Shanghai',next_at:null}],active_run:null,latest_runs:[]});
-    if(url==='/admin/task-runs/run-one')return response(200,{id:'run-one',task_id:'checkin',status:'success',accounts:[],duration_ms:0,log:''});
+    if(url==='/admin/tasks')return response(200,{items:[{id:'workbuddy_daily',enabled:true,times:['07:17','23:37'],timezone:'Asia/Shanghai',next_at:null}],active_run:null,latest_runs:[]});
+    if(url==='/admin/task-runs/run-one')return response(200,{id:'run-one',task_id:'workbuddy_daily',status:'success',accounts:[],duration_ms:0,log:''});
     if(url==='/admin/task-runs?limit=20')return response(200,{items:[],next_before:null});
     throw new Error('unexpected '+url);
   });
-  const first=vm.runInContext("triggerTask('checkin')",ctx);
+  const first=vm.runInContext("triggerTask('workbuddy_daily')",ctx);
   await Promise.resolve();
-  await vm.runInContext("triggerTask('checkin')",ctx);
+  await vm.runInContext("triggerTask('workbuddy_daily')",ctx);
   assert.equal(postCount,1,'rapid repeat issued a second POST');
   firstReject(new TypeError('connection lost after request'));
   await first;
-  await vm.runInContext("triggerTask('checkin')",ctx);
+  await vm.runInContext("triggerTask('workbuddy_daily')",ctx);
   assert.equal(postCount,2);
   assert.equal(JSON.parse(bodies[0]).request_id,JSON.parse(bodies[1]).request_id,'retry changed request intent id');
 });
@@ -125,10 +125,10 @@ test('logout clears task UI state without aborting an accepted-start request', a
   let rejectStart, startSignal;
   const {ctx}=taskFixture((url,options={})=>{
     if(url==='/admin/session')return new Promise(()=>{});
-    if(url==='/admin/tasks/checkin/runs'){startSignal=options.signal;return new Promise((_,reject)=>{rejectStart=reject;});}
+    if(url==='/admin/tasks/workbuddy_daily/runs'){startSignal=options.signal;return new Promise((_,reject)=>{rejectStart=reject;});}
     throw new Error('unexpected '+url);
   });
-  const pending=vm.runInContext("triggerTask('checkin')",ctx);
+  const pending=vm.runInContext("triggerTask('workbuddy_daily')",ctx);
   await Promise.resolve();
   ctx.document.getElementById('task-log').textContent='private task log';
   vm.runInContext('signedOut()',ctx);
@@ -147,7 +147,7 @@ test('a transient active-task state failure schedules another visible-page poll'
     throw new Error('unexpected '+url);
   });
   ctx.setTimeout=fn=>{retry=fn;return 1;};
-  vm.runInContext("taskState.active_run={id:'run-active',task_id:'checkin',status:'running'}",ctx);
+  vm.runInContext("taskState.active_run={id:'run-active',task_id:'workbuddy_daily',status:'running'}",ctx);
   await vm.runInContext('loadTaskState()',ctx);
   assert.equal(typeof retry,'function','transient poll failure stopped automatic updates');
 });
@@ -157,12 +157,12 @@ test('poll refreshes the former active run after catalog turns inactive', async 
   const response=body=>({ok:true,status:200,json:async()=>body});
   const {ctx,get}=taskFixture(url=>{
     if(url==='/admin/session')return new Promise(()=>{});
-    if(url==='/admin/tasks'){catalogRead=true;return response({items:[{id:'checkin',enabled:true,hours:[9,21],timezone:'Asia/Shanghai',next_at:null}],active_run:null,latest_runs:[]});}
-    if(url==='/admin/task-runs/run-active')return response({id:'run-active',task_id:'checkin',status:catalogRead?'success':'running',accounts:[],duration_ms:1,log:''});
+    if(url==='/admin/tasks'){catalogRead=true;return response({items:[{id:'workbuddy_daily',enabled:true,times:['07:17','23:37'],timezone:'Asia/Shanghai',next_at:null}],active_run:null,latest_runs:[]});}
+    if(url==='/admin/task-runs/run-active')return response({id:'run-active',task_id:'workbuddy_daily',status:catalogRead?'success':'running',accounts:[],duration_ms:1,log:''});
     if(url==='/admin/task-runs?limit=20')return response({items:[],next_before:null});
     throw new Error('unexpected '+url);
   });
-  vm.runInContext("taskState.active_run={id:'run-active',task_id:'checkin',status:'running'}",ctx);
+  vm.runInContext("taskState.active_run={id:'run-active',task_id:'workbuddy_daily',status:'running'}",ctx);
   await vm.runInContext("loadTaskDetail('run-active')",ctx);
   let scrolls=0;get('task-detail').scrollIntoView=()=>scrolls++;
   await vm.runInContext('pollTaskRun()',ctx);
@@ -276,11 +276,89 @@ test('closing detail invalidates a pending response and newest detail wins', asy
   assert.equal(get('task-detail').hidden,true,'navigation allowed a pending detail to reopen');
 });
 
-test('equivalent task refresh preserves card nodes for in-flight clicks', () => {
+test('daily toggle requires informed consent and reflects persisted state, including failed writes', async () => {
+  let enabled=false,fail=true,posts=0,warning='',consent=false;
+  const response=(status,data)=>Promise.resolve({ok:status===200,status,json:async()=>data});
+  const {ctx,get}=taskFixture((url,opts)=>{
+    if(url==='/admin/tasks/workbuddy_daily/enabled'){
+      posts++;
+      assert.equal(opts.headers['X-CSRF-Token'],'active-csrf');
+      if(fail)return response(500,{error:'写入失败'});
+      enabled=JSON.parse(opts.body).enabled;
+      return response(200,{enabled});
+    }
+    if(url==='/admin/tasks')return response(200,{items:[{id:'workbuddy_daily',enabled,times:['07:17','23:37'],timezone:'Asia/Shanghai',next_at:null}]});
+    return new Promise(()=>{});
+  });
+  ctx.confirm=message=>{warning=message;return consent;};
+  await vm.runInContext("loadTaskState()",ctx);
+  assert.match(get('task-times').textContent,/07:17 · 23:37/);
+  assert.equal(get('task-run').disabled,true);
+  const toggle=get('task-enabled');
+  await toggle.handlers.click();
+  for(const word of ['真实对话','额度','能量','云端会话','分享技能'])assert.ok(warning.includes(word),word);
+  assert.equal(posts,0);
+  consent=true;
+  await toggle.handlers.click();
+  assert.match(get('notice').textContent,/写入失败/);
+  assert.equal(toggle['aria-checked'],'false');
+  fail=false;
+  await toggle.handlers.click();
+  assert.equal(toggle['aria-checked'],'true');
+  assert.equal(get('task-run').disabled,false);
+  vm.runInContext("taskState.active_run={id:'active',task_id:'workbuddy_daily',status:'running'};renderTasks()",ctx);
+  assert.equal(get('task-run').disabled,true);
+  assert.equal(toggle.disabled,false,'disable remains possible while running');
+  await toggle.handlers.click();
+  assert.equal(enabled,false);
+});
+
+test('a stale poll cannot re-enable the run button after disabling', async () => {
+  const response=data=>({ok:true,status:200,json:async()=>data});
+  const state=enabled=>response({items:[{id:'workbuddy_daily',enabled}]});
+  let finish;
+  const {ctx,get}=taskFixture(url=>{
+    if(url==='/admin/tasks/workbuddy_daily/enabled')return response({enabled:false});
+    if(url==='/admin/tasks')return finish?state(false):new Promise(resolve=>{finish=resolve;});
+    return new Promise(()=>{});
+  });
+  const poll=vm.runInContext("loadTaskState()",ctx);
+  await get('task-enabled').handlers.click();
+  finish(state(true));
+  await poll;
+  assert.equal(get('task-run').disabled,true);
+});
+
+test('only an explicitly enabled daily task can run', async () => {
+  const calls=[];
+  const {ctx,get}=taskFixture(url=>{
+    if(url.startsWith('/admin/tasks/')){calls.push(url);throw Error('unexpected');}
+    return new Promise(()=>{});
+  });
+  vm.runInContext("taskState.items=[{id:'checkin',enabled:true},{id:'workbuddy_daily',enabled:null}];renderTasks()",ctx);
+  await vm.runInContext("triggerTask('checkin')",ctx);
+  await vm.runInContext("triggerTask('workbuddy_daily')",ctx);
+  assert.deepEqual(calls,[]);
+  assert.equal(get('task-run').disabled,true);
+  assert.equal(get('task-enabled').disabled,true);
+});
+
+test('daily detail displays reported progress and never counts balance change as reward', () => {
   const {ctx,get}=taskFixture(()=>new Promise(()=>{}));
-  vm.runInContext('renderTasks()',ctx);const card=get('task-list').children[0];
-  vm.runInContext('taskState=JSON.parse(JSON.stringify(taskState));renderTasks()',ctx);
-  assert.equal(get('task-list').children[0],card,'equivalent refresh replaced the clickable card');
+  ctx.run={id:'one',task_id:'workbuddy_daily',status:'running',accounts:[
+    {uid:'cn',status:'success',detail:'daily_complete',done:0,total:4,before:{value:1},after:{value:7},reward:null},
+    {uid:'intl',status:'failed',detail:'daily_failed',done:null,total:null,reward:0}
+  ]};
+  vm.runInContext("renderTaskDetail(run)",ctx);
+  const text=get('task-accounts').textContent;
+  assert.match(text,/上游进度 0 \/ 4/);
+  assert.match(text,/上游进度 未确认/);
+  assert.match(text,/已确认奖励：未确认/);
+  assert.match(text,/已确认奖励：0/);
+  assert.match(text,/签到成功或今日已签到/);
+  assert.doesNotMatch(text,/daily_complete|daily_failed/);
+  vm.runInContext("renderTaskDetail({...run,status:'skipped',accounts:[]})",ctx);
+  assert.match(get('task-accounts').textContent,/没有符合条件的账号/);
 });
 
 test('task detail keeps untrusted logs as text and preserves unknown duration', () => {
@@ -696,4 +774,158 @@ test('navigation includes logout and the footer retains attribution beside the p
   assert.match(footer,/href="https:\/\/github.com\/QuantumNous\/new-api"/);
   assert.match(footer.replace(/<[^>]+>/g,''),/WorkBuddy2API.*Frontend design and development by New API contributors\./s);
   assert.match(footer,/<span>7863<\/span>\s*$/);
+});
+
+test('latest assigned tasks and historical details show only per-account receipts', () => {
+  const {ctx,get}=taskFixture(()=>new Promise(()=>{}));
+  const text=e=>[e.textContent,...e.children.map(text)].join(' ');
+  ctx.run={id:'a',task_id:'workbuddy_daily',status:'success',accounts:[
+    {uid:'one',tasks:[{name:'<img>',id:'growth:a',status:'claimed',current:0,target:3,reward:0}]},
+    {uid:'two',reward:111,tasks:[{name:'资料库',id:'growth:b',status:'completed',target:4,reward:null}]},
+    {uid:'old',reward:222}
+  ]};
+  vm.runInContext("taskState.latest_runs=[run];renderTasks();renderTaskDetail(run)",ctx);
+  for(const id of ['assigned-latest','assigned-detail']){
+    const groups=get(id).children.map(text);
+    assert.match(groups[0],/one.*<img>.*已领取.*0 \/ 3.*0 积分/);
+    assert.match(groups[1],/two.*资料库.*已完成.*未确认 \/ 4.*未确认/);
+    assert.match(groups[2],/old.*未确认/);
+    assert.doesNotMatch(groups[0],/资料库/);
+  }
+});
+
+test('points catalog, execution list and history stay separate when inspecting an older run', () => {
+  const html=readFileSync(__dirname+'/web/index.html','utf8');
+  assert.match(html,/<summary>任务清单<\/summary>.*<h2>执行清单<\/h2>.*<h2>执行记录<\/h2>.*id="task-detail"/s);
+  const {ctx,get}=taskFixture(()=>new Promise(()=>{}));
+  const text=e=>[e.textContent,...e.children.map(text)].join(' ');
+  ctx.latest={id:'new',task_id:'workbuddy_daily',accounts:[{uid:'user1',steps:[
+    {name:'资料库',status:'called'},{name:'抽奖',status:'skipped'}]}]};
+  ctx.older={id:'old',task_id:'workbuddy_daily',accounts:[{uid:'user2',tasks:[]}]};
+  vm.runInContext("taskState.latest_runs=[latest];renderTasks();renderTaskDetail(older)",ctx);
+  assert.equal(get('assigned-panel').hidden,false);
+  assert.match(text(get('assigned-latest')),/user1.*资料库.*已调用.*抽奖.*已跳过/);
+  assert.match(text(get('assigned-detail')),/user2.*执行过程未确认/);
+  assert.doesNotMatch(text(get('assigned-latest')),/user2|已完成/);
+});
+
+test('explicit refresh queries current accounts while disabled and poll cannot replace them',async()=>{
+ const urls=[];
+ const {ctx,get}=taskFixture(async(url,options)=>{
+   if(url==='/admin/session')return new Promise(()=>{});
+   urls.push(url);
+   assert.equal(options.method||'GET','GET');
+   const data=url.includes('tasks/day?')?{date:url.split('=')[1],items:[]}:url.endsWith('snapshot')?{observed_at:new Date().toISOString(),accounts:[{uid:'one',tasks:[{id:'sign',name:'签到',status:'completed',streak_days:68,reward:100}]},{uid:'two',tasks:[{id:'x',name:'资料库',current:0,target:1}]}]}:{items:[{id:'workbuddy_daily',enabled:false}],latest_runs:[]};
+   return {ok:true,status:200,json:async()=>data};
+ });
+ await vm.runInContext("taskState.items[0].enabled=false;refreshTasks()",ctx);
+ await vm.runInContext("loadTaskState(false)",ctx);
+ const text=e=>[e.textContent,...e.children.map(text)].join(' ');
+ const out=text(get('assigned-current'));
+ assert.match(out,/签到.*68.*100 积分/);
+ assert.doesNotMatch(out,/资料库/);
+ get('day-account').value='two'; get('day-account').handlers.change();
+ assert.match(text(get('assigned-current')),/资料库.*未确认.*0 \/ 1.*未确认/);
+ assert.doesNotMatch(out,/本轮/);
+ assert.equal(urls.filter(x=>x.endsWith('snapshot')).length,1);
+ assert.equal(get('task-run').disabled,true);
+});
+
+test('cancelling a snapshot discards late results and duplicate clicks do not issue a second query',async()=>{
+ let finish,signal,calls=0;
+ const {ctx,get}=taskFixture((url,options)=>{
+   if(!url.endsWith('snapshot'))return new Promise(()=>{});
+   calls++;signal=options.signal;return new Promise(r=>finish=r);
+ });
+ const pending=vm.runInContext("refreshTasks()",ctx);
+ await vm.runInContext("refreshTasks();stopTaskReads()",ctx);
+ assert.equal(calls,1);
+ assert.equal(signal.aborted,true);
+ finish({ok:true,status:200,json:async()=>({accounts:[{uid:'late'}]})});
+ await pending;
+ assert.equal(get('assigned-current').children.length,0);
+ assert.equal(get('task-refresh').disabled,false);
+});
+
+test('day view keeps Beijing dates, independent task identifiers, accounts and receipts',()=>{
+ const {ctx}=taskFixture(()=>new Promise(()=>{}));
+ const run=(id,started_at,tasks)=>({id,task_id:'workbuddy_daily',started_at,accounts:[{uid:'A',tasks,reward:500},{uid:'B',tasks:[{id:'other'}]}]});
+ const first=run('1','2026-12-05T16:00:00Z',[{id:'x',current:0,target:3,reward:0,status:'accepted'}]);
+ ctx.runs=[run('before','2026-12-05T15:59:00Z',[{id:'past'}]),first,first,run('2','2026-12-06T02:00:00Z',[{id:'x',status:'completed',current:3,target:3,reward:100},{id:'y',reward:0}])];
+ ctx.snap={observed_at:'2026-12-06T03:00:00Z',accounts:[{uid:'A',tasks:[{id:'x',target:4,current:null,reward:100},{id:'z',status:'claimed'}]}]};
+ const view=vm.runInContext("accountDay('A','2026-12-06',runs,snap)",ctx);
+ assert.equal(view.events.length,3);
+ assert.equal(view.rows.size,3);
+ assert.equal(view.rows.get('x').status,'completed');
+ assert.equal(view.rows.get('x').current,3);
+ assert.equal(view.rows.get('x').target,4);
+ assert.equal(view.events[2].tasks.get('x').current,null);
+ assert.equal(view.rows.get('x').reward,100);
+ assert.equal(view.rows.get('y').reward,0);
+ assert.equal(view.rows.get('z').reward,undefined);
+ assert.equal(view.events[0].tasks.get('x').current,0);
+ assert.equal(vm.runInContext("accountDay('B','2026-12-07',runs,snap).rows.size",ctx),0);
+});
+
+test('past dates only read local history and discard out-of-order responses',async()=>{
+ const requests=[];
+ const {ctx,get}=taskFixture(url=>new Promise(resolve=>{
+  if(url==='/admin/session')return;
+  assert.ok(url.startsWith('/admin/tasks/day?date='));
+  requests.push(uid=>resolve({ok:true,json:async()=>({date:url.slice(-10),items:[],uids:[uid]})}));
+ }));
+ const older=vm.runInContext("changeDay('2020-01-01')",ctx);
+ const newer=vm.runInContext("changeDay('2020-01-02')",ctx);
+ requests[1]('kept');await newer;
+ requests[0]('stale');await older;
+ assert.equal(get('day-account').value,'kept');
+ const refresh=vm.runInContext("refreshTasks()",ctx);
+ requests[2]('kept');await refresh;
+ assert.equal(get('day-date').value,'2020-01-02');
+ assert.equal(requests.length,3);
+});
+
+test('day selector shows full live nicknames and keeps UID selection on rename',()=>{
+ const {ctx,get}=taskFixture(()=>new Promise(()=>{}));
+ ctx.users=[{uid:'0123456783dc',nickname:'测试名字🌱',credential_realm:'global'},
+            {uid:'012345672e8c',nickname:'测试名字🌱'}];
+ vm.runInContext("accounts=users;historyUIDs=['removed-1234'];renderDay()",ctx);
+ const select=get('day-account');
+ assert.equal(select.children[0].textContent,'1 · 国际版 · 测试名字🌱');
+ assert.equal(select.children[1].textContent,'2 · 国内版 · 测试名字🌱');
+ assert.match(select.children[2].textContent,/尾号 1234/);
+ select.value=ctx.users[1].uid;
+ vm.runInContext("renderAccounts({accounts:[users[0],{...users[1],nickname:'新昵称'}]})",ctx);
+ assert.equal(select.value,ctx.users[1].uid);
+ assert.match(select.children[1].textContent,/新昵称/);
+});
+
+test('task catalog remains but the duplicate executable catalog is removed',()=>{
+ const html=readFileSync(__dirname+'/web/index.html','utf8');
+ assert.doesNotMatch(html,/id="execution-scope"|WorkBuddy-Daily 可执行项目/);
+ for(const id of ['catalog-cn','catalog-intl','assigned-current','day-rounds'])assert.ok(html.includes('id="'+id+'"'));
+});
+
+test('filter offers one query action and defaults to the current Beijing day across midnight',async()=>{
+ const html=readFileSync(__dirname+'/web/index.html','utf8');
+ assert.ok(!/id="day-(today|yesterday)"/.test(html));
+ assert.ok(/id="snapshot-refresh"[^>]*>查询<\/button>/.test(html));
+ const urls=[];
+ const {ctx,get}=taskFixture(async url=>{
+  if(url==='/admin/session')return new Promise(()=>{});
+  urls.push(url);
+  const data=url.endsWith('snapshot')?{observed_at:'2026-12-06T16:00:01Z',accounts:[]}:
+    {date:url.split('=')[1],items:[]};
+  return {ok:true,json:async()=>data};
+ });
+ get('snapshot-refresh').textContent='查询';
+ vm.runInContext("Date.now=()=>Date.parse('2026-12-06T15:59:59Z');renderDay()",ctx);
+ assert.equal(get('day-date').value,'2026-12-06');
+ vm.runInContext("Date.now=()=>Date.parse('2026-12-06T16:00:00Z')",ctx);
+ await get('snapshot-refresh').handlers.click();
+ assert.equal(get('day-date').value,'2026-12-07');
+ assert.ok(urls.includes('/admin/tasks/day?date=2026-12-07'));
+ assert.equal(get('snapshot-refresh').textContent,'查询');
+ await vm.runInContext("changeDay('2026-12-06')",ctx);
+ assert.equal(get('snapshot-refresh').textContent,'查询');
 });

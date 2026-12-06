@@ -13,3 +13,8 @@
 0012-adapter-raw-response.patch
 0013-relaykit-image-detail.patch
 0014-account-removal.patch
+0015-workbuddy-daily.patch
+0016-daily-scheduler.patch
+0017-daily-task-rows.patch
+0018-daily-execution.patch
+0019-daily-sign-confirmation.patch

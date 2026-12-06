@@ -1,0 +1,132 @@
+diff --git a/cmd/server/main.go b/cmd/server/main.go
+--- a/cmd/server/main.go
++++ b/cmd/server/main.go
+@@ -127,54 +127,8 @@
+ 		Scheduled:           coreTaskSchedule(&tasks),
+ 		Pool:                p,
+ 		Upstream:            up,
+-		CheckinHours:        cfg.Schedule.CheckinHours,
+-		TravelHours:         cfg.Schedule.TravelHours,
+-		ActivityHours:       cfg.Schedule.ActivityHours,
+-		KeepaliveHours:      cfg.Schedule.KeepaliveHours,
+-		SchoolHours:         cfg.Schedule.SchoolHours,
+-		CatHours:            cfg.Schedule.CatHours,
+-		ActivityReportCount: cfg.Schedule.ActivityReportCount,
+-		ExpiringSoonWindow:  cfg.ExpiringSoonDur, // 快过期积分优先消耗（issue:积分过期）
+-		CheckinDisabled:     !cfg.Schedule.CheckinEnabled,
+-		TravelDisabled:      !cfg.Schedule.TravelEnabled,
+-		ActivityDisabled:    !cfg.Schedule.ActivityEnabled,
+-		KeepaliveDisabled:   !cfg.Schedule.KeepaliveEnabled,
+-		SchoolDisabled:      !cfg.Schedule.SchoolEnabled,
+-		CatDisabled:         !cfg.Schedule.CatEnabled,
++		ExpiringSoonWindow:  cfg.ExpiringSoonDur,
+ 	})
+-	switch {
+-	case !cfg.Schedule.CheckinEnabled:
+-		log.Printf("签到已禁用（schedule.checkin_enabled=false）")
+-	default:
+-		log.Printf("签到已启用：%v 点（签到 + 余额查询解冻）", cfg.Schedule.CheckinHours)
+-	}
+-	switch {
+-	case !cfg.Schedule.TravelEnabled:
+-		log.Printf("猫猫旅行已禁用（schedule.travel_enabled=false）")
+-	default:
+-		log.Printf("猫猫旅行已启用：%v 点（独立排程：领养 / 派出 / 领奖）", cfg.Schedule.TravelHours)
+-	}
+-	switch {
+-	case !cfg.Schedule.ActivityEnabled:
+-		log.Printf("活跃上报已禁用（schedule.activity_enabled=false）")
+-	default:
+-		log.Printf("活跃上报已启用：%v 点（每号 %d 条，点亮连登 + 补满领猫对话门槛）", cfg.Schedule.ActivityHours, cfg.Schedule.ActivityReportCount)
+-	}
+-	if !cfg.Schedule.KeepaliveEnabled {
+-		log.Printf("token 保活已禁用（schedule.keepalive_enabled=false）")
+-	} else {
+-		log.Printf("token 保活已启用：%v 点", cfg.Schedule.KeepaliveHours)
+-	}
+-	if !cfg.Schedule.SchoolEnabled {
+-		log.Printf("开学季任务已禁用（schedule.school_enabled=false）")
+-	} else {
+-		log.Printf("开学季任务已启用：%v 点（school_open_day_2026.py ALL --run --yes）", cfg.Schedule.SchoolHours)
+-	}
+-	if !cfg.Schedule.CatEnabled {
+-		log.Printf("夜猫子任务已禁用（schedule.cat_enabled=false）")
+-	} else {
+-		log.Printf("夜猫子任务已启用：%v 点（task_runner.py ALL --yes --only black_cat）", cfg.Schedule.CatHours)
+-	}
+ 
+ 	h := server.NewHandler(server.Config{
+ 		Pool:         p,
+diff --git a/internal/scheduler/scheduler.go b/internal/scheduler/scheduler.go
+--- a/internal/scheduler/scheduler.go
++++ b/internal/scheduler/scheduler.go
+@@ -56,6 +56,7 @@
+ 
+ // Scheduler 调度器。
+ type Scheduler struct {
++	daily         dailyState
+ 	cfg           Config
+ 	executeMu     sync.Mutex
+ 	observationMu sync.Mutex
+@@ -197,40 +198,6 @@
+ 		}
+ 	}
+ 	return earliest, kinds
+-}
+-
+-var schedulerNow = time.Now
+-
+-// Run 主循环，阻塞直到 ctx 取消。
+-func (s *Scheduler) Run(ctx context.Context) {
+-	s.observationMu.Lock()
+-	s.coreContext = ctx
+-	s.observationMu.Unlock()
+-	for {
+-		next, kinds := s.nextWake(schedulerNow().In(cstZone))
+-		if next.IsZero() {
+-			// 六类任务全部禁用：不空转，只等退出信号。
+-			<-ctx.Done()
+-			return
+-		}
+-		timer := time.NewTimer(time.Until(next))
+-		select {
+-		case <-ctx.Done():
+-			timer.Stop()
+-			return
+-		case <-timer.C:
+-			// 到点任务在排程时确定（不依赖唤醒时刻的小时数），迟到唤醒也不会漏跑。
+-			for _, k := range kinds {
+-				if s.cfg.Scheduled != nil {
+-					if id := s.taskID(k); id != "" {
+-						s.cfg.Scheduled(ctx, id, next)
+-					}
+-				} else {
+-					s.dispatch(k)
+-				}
+-			}
+-		}
+-	}
+ }
+ 
+ // dispatch 按任务类型分发到对应执行函数。脚本类（school/cat）失败只记 WARN、
+diff --git a/internal/scheduler/school.go b/internal/scheduler/school.go
+--- a/internal/scheduler/school.go
++++ b/internal/scheduler/school.go
+@@ -17,7 +17,7 @@
+ )
+ 
+ // repoRoot 定位仓库根（容器内 /app、宿主 /root/workbuddy2api）。
+-// 策略：从当前工作目录逐级向上找 scripts/school_open_day_2026.py，
++// 策略：从当前工作目录逐级向上找 scripts/daily.py，
+ // 找不到回落 os.Getwd()（此时 Run 会因脚本缺失打 WARN，不 panic）。
+ // 注意：Go scheduler 在 cmd/server 内以工作目录启动（容器 WORKDIR /app），
+ // 若进程以别的工作目录拉起（如 systemd/裸 binary），上溯穷尽后仍以
+@@ -29,7 +29,7 @@
+ 	}
+ 	dir := start
+ 	for {
+-		if _, err := os.Stat(filepath.Join(dir, "scripts", "school_open_day_2026.py")); err == nil {
++		if _, err := os.Stat(filepath.Join(dir, "scripts", "daily.py")); err == nil {
+ 			return dir
+ 		}
+ 		parent := filepath.Dir(dir)

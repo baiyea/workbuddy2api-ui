@@ -2,12 +2,10 @@
 package taskrun
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -52,7 +50,7 @@ var runIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,80}$`)
 
 func OpenStore(path string, now time.Time) (*Store, error) {
-	s := &Store{path: path, runs: []Run{}, write: writeHistory}
+	s := &Store{path: path, runs: []Run{}, write: durablefs.Write}
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -116,7 +114,7 @@ func OpenStore(path string, now time.Time) (*Store, error) {
 
 func knownTask(id string) bool {
 	switch id {
-	case "checkin", "travel", "activity", "keepalive", "school", "cat":
+	case scheduler.DailyID, "checkin", "travel", "activity", "keepalive", "school", "cat":
 		return true
 	}
 	return false
@@ -171,12 +169,20 @@ func validateRun(r Run) error {
 				return invalid
 			}
 		}
-		if a.Reward != nil && *a.Reward < 0 {
+		if !a.ValidProgress() || a.Reward != nil && *a.Reward < 0 {
 			return invalid
 		}
 	}
 	return nil
 }
+func cloneCount(p *int64) *int64 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
 func cloneRun(r Run) Run {
 	r.ScheduledAt = append([]time.Time{}, r.ScheduledAt...)
 	r.Accounts = append([]scheduler.AccountResult{}, r.Accounts...)
@@ -198,9 +204,13 @@ func cloneRun(r Run) Run {
 			v := *a.After
 			a.After = &v
 		}
-		if a.Reward != nil {
-			v := *a.Reward
-			a.Reward = &v
+		a.Reward, a.Done, a.Total = cloneCount(a.Reward), cloneCount(a.Done), cloneCount(a.Total)
+		a.Steps = append([]scheduler.ExecutionStep(nil), a.Steps...)
+		a.Tasks = append([]scheduler.AssignedTask(nil), a.Tasks...)
+		for j := range a.Tasks {
+			t := &a.Tasks[j]
+			t.StreakDays = cloneCount(t.StreakDays)
+			t.Current, t.Target, t.Reward = cloneCount(t.Current), cloneCount(t.Target), cloneCount(t.Reward)
 		}
 	}
 	return r
@@ -265,28 +275,6 @@ func (s *Store) Put(run Run, now time.Time) error {
 	s.runs = next
 	return nil
 }
-func writeHistory(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".runs-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = io.Copy(f, bytes.NewReader(data))
-	if err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return durablefs.Publish(f.Name(), path, true)
-}
 func (s *Store) Get(id string) (Run, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -338,4 +326,26 @@ func (s *Store) Page(before string, limit int) ([]Run, string, error) {
 		next = out[len(out)-1].ID
 	}
 	return out, next, nil
+}
+
+// Day returns local run receipts without logs and all retained account IDs.
+func (s *Store) Day(start time.Time) ([]Run, []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	items, uids := []Run{}, []string{}
+	seen := map[string]bool{}
+	end := start.AddDate(0, 0, 1)
+	for _, r := range s.runs {
+		for _, a := range r.Accounts {
+			if !seen[a.UID] {
+				seen[a.UID] = true
+				uids = append(uids, a.UID)
+			}
+		}
+		if !r.StartedAt.Before(start) && r.StartedAt.Before(end) {
+			r.Log = ""
+			items = append(items, cloneRun(r))
+		}
+	}
+	return items, uids
 }

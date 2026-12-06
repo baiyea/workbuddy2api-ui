@@ -178,14 +178,14 @@ func TestManagementMappingsAndOwnerIsolation(t *testing.T) {
 
 func TestTaskManagementMappingsAndGuards(t *testing.T) {
 	type request struct{ method, path, query, body string }
-	seen := make(chan request, 4)
+	seen := make(chan request, 6)
 	h, _ := testConsole(t, func(w http.ResponseWriter, r *http.Request) {
 		if mockInfo(w, r) {
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
 		seen <- request{r.Method, r.URL.Path, r.URL.RawQuery, string(body)}
-		if r.Method == "POST" {
+		if strings.HasSuffix(r.URL.Path, "/runs") {
 			w.WriteHeader(202)
 		}
 		fmt.Fprint(w, `{}`)
@@ -194,23 +194,39 @@ func TestTaskManagementMappingsAndGuards(t *testing.T) {
 		t.Fatalf("unauthenticated tasks status=%d", w.Code)
 	}
 	cookie, csrf := login(t, h)
-	if w := adminRequest(h, "POST", "/admin/tasks/checkin/runs", `{"request_id":"rrrrrrrrrrrrrrrr"}`, cookie, ""); w.Code != 403 {
+	if w := adminRequest(h, "POST", "/admin/tasks/workbuddy_daily/runs", `{"request_id":"rrrrrrrrrrrrrrrr"}`, cookie, ""); w.Code != 403 {
 		t.Fatalf("missing CSRF status=%d", w.Code)
+	}
+	if w := adminRequest(h, "POST", "/admin/tasks/workbuddy_daily/enabled", `{"enabled":true}`, cookie, ""); w.Code != 403 {
+		t.Fatalf("enable without CSRF status=%d", w.Code)
+	}
+	for _, action := range []string{"enabled", "runs"} {
+		if w := adminRequest(h, "POST", "/admin/tasks/checkin/"+action, "{}", cookie, csrf); w.Code < 400 {
+			t.Fatalf("legacy action accepted: %s", action)
+		}
 	}
 	for _, tc := range []struct{ method, path, body string }{
 		{"GET", "/admin/tasks", ""},
-		{"POST", "/admin/tasks/checkin/runs", `{"request_id":"rrrrrrrrrrrrrrrr"}`},
+		{"POST", "/admin/tasks/workbuddy_daily/enabled", `{"enabled":true}`},
+		{"POST", "/admin/tasks/workbuddy_daily/runs", `{"request_id":"rrrrrrrrrrrrrrrr"}`},
+		{"GET", "/admin/tasks/day?date=2026-12-06", ""},
 		{"GET", "/admin/task-runs?before=run-one&limit=20", ""},
 		{"GET", "/admin/task-runs/run-one", ""},
 	} {
 		w := adminRequest(h, tc.method, tc.path, tc.body, cookie, csrf)
-		if (tc.method == "POST" && w.Code != 202) || (tc.method == "GET" && w.Code != 200) {
+		want := 200
+		if strings.HasSuffix(tc.path, "/runs") {
+			want = 202
+		}
+		if w.Code != want {
 			t.Fatalf("%s %s: %d %s", tc.method, tc.path, w.Code, w.Body)
 		}
 	}
 	want := []request{
 		{"GET", "/internal/v1/tasks", "", ""},
-		{"POST", "/internal/v1/tasks/checkin/runs", "", `{"request_id":"rrrrrrrrrrrrrrrr"}`},
+		{"POST", "/internal/v1/tasks/workbuddy_daily/enabled", "", `{"enabled":true}`},
+		{"POST", "/internal/v1/tasks/workbuddy_daily/runs", "", `{"request_id":"rrrrrrrrrrrrrrrr"}`},
+		{"GET", "/internal/v1/tasks/day", "date=2026-12-06", ""},
 		{"GET", "/internal/v1/task-runs", "before=run-one&limit=20", ""},
 		{"GET", "/internal/v1/task-runs/run-one", "", ""},
 	}

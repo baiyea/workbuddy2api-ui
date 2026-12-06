@@ -1,0 +1,142 @@
+--- a/third_party/workbuddy_daily/workbuddy_daily.py
++++ b/third_party/workbuddy_daily/workbuddy_daily.py
+@@ -201,9 +201,10 @@
+ from contextlib import contextmanager
+ import errno
+ import daily_http as requests
+-from daily import Credits, expired
++from daily import Credits, TaskRows, expired
+ 
+ _credits = Credits()
++_credits.tasks = TaskRows({}, "")
+ 
+ 
+ class TransientError(RuntimeError):
+@@ -1358,9 +1359,11 @@
+ def _growth_task_rows(s, headers=None, path="/v2/activity/growth/tasks"):
+     """读取一份成长任务原始行；单源失败返回空列表。"""
+     try:
+-        payload = s.get(BASE + path, timeout=25,
+-                        verify=False, headers=headers).json() or {}
++        response = s.get(BASE + path, timeout=25, verify=False, headers=headers)
++        payload = response.json() or {}
+         rows = (payload.get("data") or {}).get("tasks", [])
++        if response.status_code == 200 and _api_code_ok(payload.get("code")) and isinstance(rows, list):
++            _credits.tasks.growth(rows)
+         return [task for task in rows if isinstance(task, dict)]
+     except Exception:
+         return []
+@@ -1497,6 +1500,7 @@
+             snapshot["sources"][key] = source
+             continue
+         source["ok"] = True
++        _credits.tasks.growth(batch)
+         for row in batch:
+             if not isinstance(row, dict):
+                 continue
+@@ -2713,6 +2717,8 @@
+         log("   ℹ️签到活动未开启%s" % ("（%s）" % name if name else ""))
+         after_sign()
+         return
++    if status_data.get("active") or status_data.get("today_checked_in"):
++        _credits.tasks.item("sign", "每日签到")
+     if status_data.get("today_checked_in") in (True, 1):
+         clear_retry_state()
+         log("   ✅签到: 今天已签到%s" % _checkin_tail(s))
+@@ -4962,6 +4968,7 @@
+     for t in data.get("tasks") or []:
+         code = t.get("task_code")
+         p = prog.get(code) or {}
++        _credits.tasks.campaign(camp, t, p, CAMPAIGN_SPECS)
+         rows[code] = {"target": t.get("target_count") or 0,
+                       "progress": p.get("progress") or 0,
+                       "completed_at": p.get("completed_at"),
+@@ -4995,6 +5002,9 @@
+             time.sleep(gap)
+         row = campaign_tasks(s, uid, camp, log).get(task) or {}
+         if row.get("claimed_at"):
++            data = payload.get("data")
++            if isinstance(data, dict):
++                _credits.record(("campaign", camp, task), st, payload, data.get("credit_granted"))
+             log("   🎁领奖[%s/%s]: +%s积分" % (camp, task, credit))
+             return True
+     log("   ⚠️领奖[%s/%s]: 已提交但未回读到 claimed_at，下轮重试" % (camp, task))
+@@ -6224,6 +6234,8 @@
+                              verify=False, headers=headers)
+             payload = response.json() or {}
+             rows = (payload.get("data") or {}).get("tasks", [])
++            if response.status_code == 200 and _api_code_ok(payload.get("code")) and isinstance(rows, list):
++                _credits.tasks.growth(rows)
+         except Exception as exc:
+             log("   ⚠️领奖扫描失败(%s): %s" % ("小程序" if mp else "桌面", str(exc)[:50]))
+             return
+@@ -6855,7 +6867,13 @@
+     rows = (payload.get("data") or {}).get("tasks")
+     known = response.status_code == 200 and _api_code_ok(payload.get("code")) and isinstance(rows, list)
+     st_all = rows if known else []
++    _credits.tasks.growth(st_all)
++    _credits.tasks.partial |= not known or bool(task_snapshot.get("errors"))
+     claim_receipts = getattr(s, "_workbuddy_claim_receipts", {})
++    for code, receipt in claim_receipts.items():
++        item = _credits.tasks.rows.get("growth:" + code)
++        if item is not None and _claim_receipt_is_confirmed(receipt):
++            item["status"] = "claimed"
+     _log_task_expiry_reminders(st_all, log, receipts=claim_receipts)
+     done, rest = _summarize_task_completion(
+         st_all, claim_receipts)
+@@ -7311,6 +7329,7 @@
+         # 云端任务并发，桌面任务串行
+         for i, acc in enumerate(ACCOUNTS):
+             _credits.clear()
++            _credits.tasks = TaskRows(TASK_NAME_CN, acc["access_token"])
+             try:
+                 msgs_part, sm = run_account(i + 1, acc, do_desktop)
+             except Exception as e:      # 单账号异常不拖垮后续账号（issue #12/#13）
+--- a/third_party/workbuddy_daily/workbuddy_intl_daily.py
++++ b/third_party/workbuddy_daily/workbuddy_intl_daily.py
+@@ -60,9 +60,10 @@
+ from contextlib import contextmanager
+ 
+ from daily_http import international as requests
+-from daily import Credits, expired
++from daily import Credits, TaskRows, expired
+ 
+ _credits = Credits()
++_credits.tasks = TaskRows({}, "")
+ _progress = {}
+ 
+ BASE = "https://www.workbuddy.ai"
+@@ -808,6 +809,7 @@
+             if not isinstance(rows, list):
+                 errors.append("%s 未返回 tasks 列表" % path)
+                 continue
++            _credits.tasks.growth(rows)
+             for row in rows:
+                 task_code = growth_task_code(row)
+                 if task_code not in TARGET_GROWTH_TASKS:
+@@ -823,6 +825,8 @@
+             raise
+         except Exception as error:
+             errors.append("%s %s" % (path, str(error)[:80]))
++    _credits.tasks.growth(merged.values())
++    _credits.tasks.partial |= bool(errors)
+     return merged, errors
+ 
+ 
+@@ -2161,6 +2165,7 @@
+         if ONLY and index != ONLY:
+             continue
+         _credits.clear()
++        _credits.tasks = TaskRows(GROWTH_TASK_LABELS, account["token"])
+         _progress.clear()
+         status = "failed"
+         credits_before = credits_after = None
+@@ -2192,6 +2197,8 @@
+             available, active, checked, note = detect_activity(account["token"], account["uid"])
+             log("   探测: %s" % note)
+             claim_ok = False
++            if available and (active or checked):
++                _credits.tasks.item("sign", "每日签到")
+             if available and active and not checked:
+                 claim_ok, message = claim_daily(account["token"], account["uid"])
+                 log("   %s 领取: %s" % ("✅" if claim_ok else "❌", message))

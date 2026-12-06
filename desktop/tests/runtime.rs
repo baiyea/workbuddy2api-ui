@@ -152,7 +152,9 @@ fn bundled_runtime_starts_without_accounts_restarts_with_same_keys_and_stops() {
     let (headers, body) = request(port, "GET", "/admin/tasks", "", Some(cookie));
     assert!(headers.starts_with("HTTP/1.0 200"), "task catalog failed");
     let tasks: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(tasks["items"].as_array().unwrap().len(), 6);
+    assert_eq!(tasks["items"].as_array().unwrap().len(), 1);
+    assert_eq!(tasks["items"][0]["id"], "workbuddy_daily");
+    assert_eq!(tasks["items"][0]["enabled"], false);
     runtime.stop();
     assert!(!runtime.healthy().unwrap());
     let mut second = Runtime::start(paths, 0, &cancel).unwrap();

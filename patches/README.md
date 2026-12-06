@@ -8,11 +8,7 @@ Baseline: Sliverkiss/workbuddy2api commit
 `python3 scripts/overlay.py prepare --output ABS_NEW_DIRECTORY`; never edit
 `upstream/`. New source and tests live in `extensions/`, not in these patches.
 `series` defines the application order.
-For a deliberate upstream candidate, run
-`python3 scripts/overlay.py update --ref COMMIT_OR_TAG`; it keeps the current
-snapshot and lock until the candidate passes `scripts/check.sh` and isolated
-mock acceptance. Review every patch against the resolved commit before
-committing the resulting `upstream/` and `upstream.lock` changes.
+The task upstream is locked separately in extensions/third_party/workbuddy_daily/SOURCE.json.
 
 | Patch | Purpose and old files changed | Verification after materializing |
 | --- | --- | --- |
@@ -209,3 +205,23 @@ live account under a membership lock so late results cannot affect a reinstalled
 Run `go test -race ./internal/pool ./internal/server ./internal/scheduler ./internal/bridge`
 in the materialized core. Remove only when the snapshot provides equivalent
 identity and concurrency guarantees and the removal regressions pass without it.
+
+## 0015-workbuddy-daily
+
+在物化的国内和国际原生主流程中接入账号输入和结构化结果。保留上游业务顺序，隔离凭据存取、桌面控制、推送和其他云端会话。传输复用强制 TLS 和地区限制的 Session。事件只带明确积分回执和可确认的进度。原始脚本和许可不改动。运行物化后的 scripts/test_daily.py 及隔离容器验收。仅当上游提供等价嵌入接口、隔离边界及回执并通过这些测试时移除。
+
+## 0016-daily-scheduler
+
+移除 core 服务旧排程的接线与启动日志，调度器改用 extensions/internal/scheduler/daily.go，脚本根目录通过 daily.py 定位。旧辅助函数仅供冻结源码的回归测试，运行入口只接受 workbuddy_daily。新开关与历史使用同一原子持久化机制。运行 scheduler、taskrun、bridge 的竞态测试和容器重建验收。仅在基线具备同等单一运行入口和历史保护时移除。
+
+### 0017-daily-task-rows.patch
+
+在 0015 的原生读取和领取分支采集逐账号明细。保留桌面、小程序、等级和活动实际下发的项目，按任务编号合并，活动单独区分。积分仅取本轮经确认的领取回执。没有新增请求、执行入口或调度逻辑。用 scripts/check.sh 验证隔离账号、缺失字段、重复与延迟领取、持久化和页面展示。上游提供等价结构化逐项结果并通过相同测试时移除。
+
+### 0018-daily-execution.patch
+
+在原生流程已有的调用、跳过、异常、查询和领取分支记录步骤名称及执行情况。仅观察现有分支，不改变执行逻辑或网络请求。步骤调用与账号任务的完成、积分回执分开保存。用 scripts/check.sh 和隔离验收验证两地区、历史与显示。上游提供等价的结构化执行记录后移除。
+
+### 0019-daily-sign-confirmation.patch
+
+国内版的签到状态回读必须同时通过 HTTP 和业务码校验。国际版仅在上游明确返回布尔值或 0、1 时采信对应状态，避免把字符串 `"false"` 记为已签到。用 scripts/check.sh 和隔离验收覆盖错误响应与异常字段。上游具备同等校验并通过回归测试时移除。
