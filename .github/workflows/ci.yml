@@ -7,6 +7,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_images:
+        description: Publish verified core and webui images to Aliyun ACR (main only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -190,3 +195,60 @@ jobs:
     uses: ./.github/workflows/desktop-release.yml
     with:
       tag: ${{ needs.scope.outputs.release_tag }}
+
+  publish-images:
+    name: Publish Aliyun images
+    needs: [scope, gate]
+    if: >-
+      !cancelled() && needs.gate.result == 'success' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && needs.scope.outputs.release_tag != '') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish_images))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: aliyun-acr
+    concurrency:
+      group: aliyun-acr-image-pair
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.0'
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Prepare gateway SDK checks
+        run: |
+          python -m venv "$RUNNER_TEMP/wb2a-sdk"
+          "$RUNNER_TEMP/wb2a-sdk/bin/python" -m pip install anthropic==0.67.0 openai==2.6.1 httpx==0.28.1
+      - name: Build, test, push and verify both images
+        id: images
+        env:
+          ALIYUN_REGISTRY_USER: ${{ secrets.ALIYUN_REGISTRY_USER }}
+          ALIYUN_REGISTRY_PASSWORD: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+          WB2A_SDK_PYTHON: ${{ runner.temp }}/wb2a-sdk/bin/python
+          WB2A_RESPONSES_SDK_PYTHON: ${{ runner.temp }}/wb2a-sdk/bin/python
+        run: |
+          stamp=$(date +%s)
+          bash scripts/release.sh --aliyun-login "$stamp"
+          echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
+      - name: Record verified image references
+        run: |
+          {
+            echo "Verified linux/amd64 images for $GITHUB_SHA"
+            echo
+            docker compose --env-file /dev/null -f docker-compose.yml config --images | sed 's/^/    /'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Save Compose for review
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: aliyun-compose-${{ steps.images.outputs.stamp }}
+          path: docker-compose.yml
+          if-no-files-found: error
