@@ -88,7 +88,7 @@ flowchart TD
 ### 一次性配置
 
 1. 在 [阿里云容器镜像服务](https://cr.console.aliyun.com/) 选择杭州和现有 `cateyes/go` 所在实例，进入 **仓库管理 → 访问凭证**。确认镜像仓库登录名有该仓库的推送和拉取权限，使用对应的 Registry 固定密码。重置密码会影响使用旧密码的客户端。 [阿里云凭证说明](https://help.aliyun.com/zh/acr/user-guide/use-a-container-registry-personal-edition-instance-to-push-and-pull-images)
-2. 在 [Settings → Environments](https://github.com/baiyea/workbuddy2api-ui/settings/environments) 创建或打开 `aliyun-acr`。工作流限制镜像推送来自 `main`。如需同时限制环境访问，可在 **Deployment branches and tags** 中只允许 `main`。
+2. 在 [Settings → Environments](https://github.com/baiyea/workbuddy2api-ui/settings/environments) 创建或打开 `aliyun-acr`。在 **Deployment branches and tags** 选择 **Selected branches and tags**，只添加 **Branch → main**。环境规则限制哪些分支可以读取密钥。工作流中的分支条件可被其他分支修改。
 3. 在该环境的 **Environment secrets → Add environment secret** 中分别保存 `ALIYUN_REGISTRY_USER`（镜像仓库登录名）和 `ALIYUN_REGISTRY_PASSWORD`（Registry 固定密码）。发布目标固定为 `registry.cn-hangzhou.aliyuncs.com/cateyes/go`。无需设置 Variables、AccessKey 或修改 Compose。 [GitHub 环境说明](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
 4. 将 [GitHub App](https://github.com/settings/apps) 安装到本仓库，授予 **Contents**、**Pull requests** 的 **Read and write** 权限。保留 `main` 的 PR 和严格 **CI gate** 规则，App 无需绕过规则。修改 App 权限后在安装页批准更新。
 5. 新建独立的 `compose-pr` 环境，在 **Deployment branches and tags → Selected branches and tags** 中只添加 **Branch → main**。在 **Environment variables** 中设置 `COMPOSE_APP_CLIENT_ID`（App 的 Client ID），在 **Environment secrets** 中设置 `COMPOSE_APP_PRIVATE_KEY`（包含首尾行的完整 PEM 私钥）。Actions 按次生成仅限本仓库的安装令牌，创建 PR 和合并时可正常触发 CI。检查结果通过只读 `GITHUB_TOKEN` 查询。 [安装令牌](https://github.com/actions/create-github-app-token) · [事件触发规则](https://docs.github.com/en/actions/concepts/security/github_token)
