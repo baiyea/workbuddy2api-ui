@@ -85,6 +85,8 @@ git diff -- patches extensions deploy console scripts
 
 ## 开发与测试
 
+GitHub 开发按 [PR 指南](docs/github-pr.md)执行。从 `main` 开短期分支，提交前自审并记录实测和未测项。PR 的 **CI gate** 通过且审查意见处理后 Squash 合并，核对 `main` 合并提交的自动复验。桌面发版、镜像发布和实际部署按各自授权执行。
+
 开发机需要 Git、Bash、Python 3、Go、Node.js、curl、Docker Compose 和 Buildx。Go 最低版本以各模块 `go.mod` 为准；core/RelayKit 使用 Go 1.26 系列，console 镜像使用 Go 1.23。竞态测试需要支持 CGO 的本机编译环境。部署成品镜像的服务器不需要这些开发工具。
 
 以下命令从仓库根目录执行。根目录不是 Go 模块，不要直接在根目录运行 `go test ./...`。
