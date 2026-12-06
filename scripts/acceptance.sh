@@ -322,6 +322,18 @@ legacy_before="$(docker run --rm --network none \
 compose_for "$legacy_project" "$legacy_port" up -d --wait --no-build
 [[ "$(compose_for "$legacy_project" "$legacy_port" port console 7863)" == "127.0.0.1:$legacy_port" ]]
 wait_live "http://127.0.0.1:$legacy_port/livez"
+# Check the original state before periodic persistence can write request counters.
+compose_for "$legacy_project" "$legacy_port" exec -T core python3 -c '
+import json
+old=json.load(open("/app/data/console-keys.json"))
+new=json.load(open("/run/wb2a/keys.json"))
+assert old == {"admin_key":"a"*32,"api_key":"legacy-api"}
+assert new["admin_key"] == old["admin_key"] and new["api_key"] == old["api_key"]
+assert len(new["bridge_key"]) >= 32 and new["bridge_key"] not in old.values()
+assert json.load(open("/app/data/state.json"))["accounts"]["mock"] == {"credits":77,"err_total":4}
+auth=json.load(open("/app/auths/workbuddy-mock.json"))
+assert auth["account"]["uid"] == "mock" and auth["auth"]["realm"] == "global"
+'
 [[ "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer legacy-api' "http://127.0.0.1:$legacy_port/status")" == "200" ]]
 curl --noproxy '*' -fsS -H "Origin: http://127.0.0.1:$legacy_port" -H 'Content-Type: application/json' \
   --data '{"key":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' "http://127.0.0.1:$legacy_port/admin/login" >/dev/null
@@ -382,17 +394,6 @@ account=status["accounts"][0]
 assert account["uid"] == "mock" and account["realm"] == "global"
 assert account["credits"] == 77
 assert account["err_total"] == 4
-'
-compose_for "$legacy_project" "$legacy_port" exec -T core python3 -c '
-import json
-old=json.load(open("/app/data/console-keys.json"))
-new=json.load(open("/run/wb2a/keys.json"))
-assert old == {"admin_key":"a"*32,"api_key":"legacy-api"}
-assert new["admin_key"] == old["admin_key"] and new["api_key"] == old["api_key"]
-assert len(new["bridge_key"]) >= 32 and new["bridge_key"] not in old.values()
-assert json.load(open("/app/data/state.json"))["accounts"]["mock"] == {"credits":77,"err_total":4}
-auth=json.load(open("/app/auths/workbuddy-mock.json"))
-assert auth["account"]["uid"] == "mock" and auth["auth"]["realm"] == "global"
 '
 login_json="$(curl --noproxy '*' -fsS -c "$cookie_file" -H "Origin: http://127.0.0.1:$legacy_port" -H 'Content-Type: application/json' \
   --data '{"key":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' "http://127.0.0.1:$legacy_port/admin/login")"
