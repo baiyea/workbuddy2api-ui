@@ -221,3 +221,7 @@ identity and concurrency guarantees and the removal regressions pass without it.
 ### 0018-daily-execution.patch
 
 在原生流程已有的调用、跳过、异常、查询和领取分支记录步骤名称及执行情况。仅观察现有分支，不改变执行逻辑或网络请求。步骤调用与账号任务的完成、积分回执分开保存。用 scripts/check.sh 和隔离验收验证两地区、历史与显示。上游提供等价的结构化执行记录后移除。
+
+### 0019-daily-sign-confirmation.patch
+
+国内版的签到状态回读必须同时通过 HTTP 和业务码校验。国际版仅在上游明确返回布尔值或 0、1 时采信对应状态，避免把字符串 `"false"` 记为已签到。用 scripts/check.sh 和隔离验收覆盖错误响应与异常字段。上游具备同等校验并通过回归测试时移除。

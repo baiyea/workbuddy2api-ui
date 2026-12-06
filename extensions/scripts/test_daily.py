@@ -149,6 +149,32 @@ class DailyTest(unittest.TestCase):
             results, _ = self.run_daily("inspect-" + realm, delayed)
             self.assertTrue(all(t["reward"] is None for t in results[0]["tasks"]))
 
+    def test_malformed_status_does_not_prove_sign_in(self):
+        def malformed(session, req, **kw):
+            if req.url.endswith("/checkin-activity-status"):
+                return response(dict(active=True, today_checked_in="false"))
+            if req.url.endswith("/daily-checkin"):
+                return response({}, 403, 403)
+            return gateway(session, req, **kw)
+        for realm in ("cn", "global"):
+            results, _ = self.run_daily(realm, malformed)
+            self.assertNotEqual(results[0]["status"], "success", realm)
+            self.assertIsNone(results[0]["reward"])
+
+    def test_cn_failed_readback_cannot_prove_sign_in(self):
+        submitted = False
+        def handler(session, req, **kw):
+            nonlocal submitted
+            if req.url.endswith("/daily-checkin"):
+                submitted = True
+                return response({}, 10001)
+            if submitted and req.url.endswith("/checkin-activity-status"):
+                return response(dict(today_checked_in=True), 403, 403)
+            return gateway(session, req, **kw)
+        results, _ = self.run_daily("cn", handler)
+        self.assertTrue(submitted)
+        self.assertNotEqual(results[0]["status"], "success")
+
     def test_campaign_and_distinct_travel_receipts(self):
         from daily import Credits, TaskRows
         rows = TaskRows({}, "secret")

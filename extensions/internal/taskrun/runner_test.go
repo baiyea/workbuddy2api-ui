@@ -452,7 +452,15 @@ func TestResultAggregation(t *testing.T) {
 	}
 }
 func TestPanicBecomesUnknownAndReleasesSlot(t *testing.T) {
-	r, s, _ := testRunner(t, func(context.Context, string) (scheduler.TaskResult, error) { panic("secret payload") })
+	var r *Runner
+	r, s, _ := testRunner(t, func(context.Context, string) (scheduler.TaskResult, error) {
+		// An earlier account has already published its receipt.
+		credit := int64(12)
+		r.mu.Lock()
+		r.active.Accounts = []scheduler.AccountResult{{UID: "mock", Status: "success", Reward: &credit}}
+		r.mu.Unlock()
+		panic("secret payload")
+	})
 	first, err := r.StartManual("checkin", "request-1234567890")
 	if err != nil {
 		t.Fatal(err)
@@ -460,6 +468,9 @@ func TestPanicBecomesUnknownAndReleasesSlot(t *testing.T) {
 	got := waitRun(t, r, first.ID)
 	if got.Status != "unknown" || !strings.Contains(got.Log, "panic") || r.Active() != nil {
 		t.Fatalf("panic leaked slot: %+v", got)
+	}
+	if len(got.Accounts) != 1 || got.Accounts[0].Reward == nil || *got.Accounts[0].Reward != 12 {
+		t.Fatal("panic lost confirmed receipt")
 	}
 	raw, _ := os.ReadFile(s.path)
 	if strings.Contains(string(raw), "secret payload") {

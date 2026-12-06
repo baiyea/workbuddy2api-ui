@@ -174,7 +174,9 @@ func (r *Runner) run(taskID string) {
 		duration := finished.Sub(run.StartedAt).Milliseconds()
 		run.FinishedAt = &finished
 		run.DurationMS = &duration
-		run.Accounts = result.Accounts
+		if !panicked {
+			run.Accounts = result.Accounts
+		}
 		run.Log = result.Log
 		run.LogTruncated = result.LogTruncated
 		run.Status = aggregate(result.Accounts, executeErr)
