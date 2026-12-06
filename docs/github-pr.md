@@ -65,12 +65,14 @@ flowchart TD
 
 ## 启用 main 合并规则并验证
 
-以下操作由获授权的维护者执行。首次远端运行完成后，在 **Settings → Rules → Rulesets** 或 **Settings → Branches** 为 `main` 启用规则，要求通过 PR 合并，限制删除和强推，并核对绕过名单与审批要求。必需检查只选汇总任务 **CI gate**，来源选 GitHub Actions。 [GitHub 规则说明](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
+以下操作由获授权的维护者执行。
 
-1. 在独立测试分支打开指向 `main` 的 PR，确认纯文档改动只跑 Linux 和必要的分类与汇总。用手动运行检查全量调度。
-2. 在运行中再次推该 PR，确认旧运行取消，新运行报告 **CI gate**，其他 PR 与 `main` 运行继续。
-3. 让测试 PR 的一个必跑桌面矩阵项临时以非零状态退出。标记 Ready for review，确认桌面矩阵失败传到 **CI gate**。用有合并权限且无绕过权限的账号查看合并面板，确认明确由失败的 **CI gate** 阻止合并。把同一分支的故障改动撤回，确认新版检查通过、该阻碍解除，再关闭测试 PR。
-4. 对正常合并的 PR，确认 `push` 自动触发 `main` 检查。记录测试 PR、运行链接及相应 SHA，单列无法确认的远端规则或平台。
+1. 首次提交包含 CI 工作流的 PR，确认分类、Linux、Docker、三个桌面矩阵项和 **CI gate** 均成功。审查通过并获合并授权后，将 PR 合入默认分支 `main`。在 Actions 核对 `push` 复验已成功且运行 SHA 与 Squash 提交一致。
+2. 在 **Settings → Rules → Rulesets** 或 **Settings → Branches** 为 `main` 启用规则，要求通过 PR 合并，限制删除和强推，并核对绕过名单与审批要求。必需检查只选汇总任务 **CI gate**，来源选 GitHub Actions。 [GitHub 规则说明](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
+3. 在独立测试分支打开指向 `main` 的纯文档 PR，确认只跑 Linux、分类和汇总。通过 **Actions → CI → Run workflow** 选择 `main` 并确认全量调度。GitHub 要求 `workflow_dispatch` 工作流已在默认分支。 [手动运行工作流](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+4. 在运行中再次推该 PR，确认旧运行取消，新运行报告 **CI gate**，其他 PR 与 `main` 运行继续。
+5. 让测试 PR 的一个必跑桌面矩阵项临时以非零状态退出。标记 Ready for review，确认桌面矩阵失败传到 **CI gate**。用有合并权限且无绕过权限的账号查看合并面板，确认明确由失败的 **CI gate** 阻止合并。把同一分支的故障改动撤回，确认新版检查通过、该阻碍解除，再关闭测试 PR。
+6. 记录测试 PR、运行链接及相应 SHA，单列无法确认的远端规则或平台。
 
 ## 发布授权
 
