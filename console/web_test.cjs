@@ -793,3 +793,18 @@ test('latest assigned tasks and historical details show only per-account receipt
     assert.doesNotMatch(groups[0],/资料库/);
   }
 });
+
+test('points catalog, execution list and history stay separate when inspecting an older run', () => {
+  const html=readFileSync(__dirname+'/web/index.html','utf8');
+  assert.match(html,/<summary>任务清单<\/summary>.*<h2>执行清单<\/h2>.*<h2>执行记录<\/h2>.*id="task-detail"/s);
+  const {ctx,get}=taskFixture(()=>new Promise(()=>{}));
+  const text=e=>[e.textContent,...e.children.map(text)].join(' ');
+  ctx.latest={id:'new',task_id:'workbuddy_daily',accounts:[{uid:'user1',steps:[
+    {name:'资料库',status:'called'},{name:'抽奖',status:'skipped'}]}]};
+  ctx.older={id:'old',task_id:'workbuddy_daily',accounts:[{uid:'user2',tasks:[]}]};
+  vm.runInContext("taskState.latest_runs=[latest];renderTasks();renderTaskDetail(older)",ctx);
+  assert.equal(get('assigned-panel').hidden,false);
+  assert.match(text(get('assigned-latest')),/user1.*资料库.*已调用.*抽奖.*已跳过/);
+  assert.match(text(get('assigned-detail')),/user2.*执行过程未确认/);
+  assert.doesNotMatch(text(get('assigned-latest')),/user2|已完成/);
+});

@@ -37,17 +37,23 @@ type AssignedTask struct {
 	Reward  *int64 `json:"reward"`
 }
 
+type ExecutionStep struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
 type AccountResult struct {
-	Tasks        []AssignedTask `json:"tasks,omitempty"`
-	TasksPartial bool           `json:"tasks_partial,omitempty"`
-	Done         *int64         `json:"done,omitempty"`
-	Total        *int64         `json:"total,omitempty"`
-	UID          string         `json:"uid"`
-	Status       string         `json:"status"`
-	Detail       string         `json:"detail"`
-	Before       *Balance       `json:"before"`
-	After        *Balance       `json:"after"`
-	Reward       *int64         `json:"reward"`
+	Steps        []ExecutionStep `json:"steps,omitempty"`
+	Tasks        []AssignedTask  `json:"tasks,omitempty"`
+	TasksPartial bool            `json:"tasks_partial,omitempty"`
+	Done         *int64          `json:"done,omitempty"`
+	Total        *int64          `json:"total,omitempty"`
+	UID          string          `json:"uid"`
+	Status       string          `json:"status"`
+	Detail       string          `json:"detail"`
+	Before       *Balance        `json:"before"`
+	After        *Balance        `json:"after"`
+	Reward       *int64          `json:"reward"`
 }
 type TaskResult struct {
 	Accounts     []AccountResult `json:"accounts"`

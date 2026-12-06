@@ -205,6 +205,7 @@ func cloneRun(r Run) Run {
 			a.After = &v
 		}
 		a.Reward, a.Done, a.Total = cloneCount(a.Reward), cloneCount(a.Done), cloneCount(a.Total)
+		a.Steps = append([]scheduler.ExecutionStep(nil), a.Steps...)
 		a.Tasks = append([]scheduler.AssignedTask(nil), a.Tasks...)
 		for j := range a.Tasks {
 			t := &a.Tasks[j]

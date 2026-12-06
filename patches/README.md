@@ -217,3 +217,7 @@ identity and concurrency guarantees and the removal regressions pass without it.
 ### 0017-daily-task-rows.patch
 
 在 0015 的原生读取和领取分支采集逐账号明细。保留桌面、小程序、等级和活动实际下发的项目，按任务编号合并，活动单独区分。积分仅取本轮经确认的领取回执。没有新增请求、执行入口或调度逻辑。用 scripts/check.sh 验证隔离账号、缺失字段、重复与延迟领取、持久化和页面展示。上游提供等价结构化逐项结果并通过相同测试时移除。
+
+### 0018-daily-execution.patch
+
+在原生流程已有的调用、跳过、异常、查询和领取分支记录步骤名称及执行情况。仅观察现有分支，不改变执行逻辑或网络请求。步骤调用与账号任务的完成、积分回执分开保存。用 scripts/check.sh 和隔离验收验证两地区、历史与显示。上游提供等价的结构化执行记录后移除。

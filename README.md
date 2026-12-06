@@ -53,8 +53,8 @@
       <strong>在线对话</strong>
     </td>
     <td width="50%" align="center" valign="bottom">
-      <a href="docs/superpowers/verification/daily-complete.png">
-        <img src="docs/superpowers/verification/daily-complete.png" alt="自动任务执行记录与详情" width="100%">
+      <a href="docs/superpowers/verification/daily-execution-mock.png">
+        <img src="docs/superpowers/verification/daily-execution-mock.png" alt="执行清单中的账号步骤、进度与积分（模拟账号）" width="100%">
       </a>
       <br>
       <strong>WorkBuddy-Daily 自动任务</strong>
@@ -170,7 +170,15 @@ curl -N http://127.0.0.1:7863/v1/messages \
 
 自动任务由 [L0NE-6 的 WorkBuddy-Daily](https://github.com/L0NE-6/WorkBuddy-Daily) 执行。**默认关闭。** 启用后，脚本可能发起真实对话、消耗额度或能量、创建云端会话及分享技能。请先确认账号和操作范围。
 
-1. 授权账号后，打开“自动任务”，确认风险后启用“每日签到与任务”。开关重启后仍有效。最近一轮和历史详情按账号列出上游下发的任务、状态、进度和本轮到账积分。缺少逐项回执或旧记录无明细时显示“未确认”。
+无需启用任务即可查看以下内容。
+
+| 区域 | 显示内容 |
+| --- | --- |
+| 任务清单 | 国内版和国际版常见的积分任务及活动，含需手动完成的项目。 |
+| 执行清单 | WorkBuddy-Daily 可执行的项目，以及最近一轮各账号的执行步骤、任务状态、进度和本轮到账积分。 |
+| 执行记录 | 各轮历史详情。缺少回执或旧记录无明细时显示“未确认”。 |
+
+1. 授权账号后，打开“自动任务”，确认风险后启用“每日签到与任务”。开关重启后仍有效。
 2. 页面显示上游排程和下次运行时间。点击“立即运行”可对国内、国际可用账号执行一整轮。关闭开关会阻止后续运行，当前轮次会继续。
 3. 在执行详情查看逐账号结果。**成功表示上游确认签到或当天已签。** 其他任务的进度与明确回执中的积分单独显示，未确认的奖励不会计为零。仅记录可确认的整数余额与积分。
 

@@ -131,6 +131,9 @@ class DailyTest(unittest.TestCase):
             {"uid": "bad", "token": "invalid"}, {"uid": "u", "token": "private-token"}])
         self.assertEqual(results[0], dict(uid="bad", status="failed", detail="token_expired",
                                          reward=None, done=None, total=None, before=None, after=None))
+        steps = results[1].pop("steps")
+        self.assertIn({"name":"每日签到","status":"called"}, steps)
+        self.assertNotIn("steps", results[0])
         self.assertEqual(results[1].pop("tasks")[0]["reward"], 12)
         self.assertEqual(results[1], dict(uid="u", status="success", detail="daily_complete",
                                          reward=12, done=1, total=1, before=0, after=0))
@@ -139,6 +142,9 @@ class DailyTest(unittest.TestCase):
 
     def test_global_full_native_flow(self):
         results, calls = self.run_daily("global")
+        steps = results[0].pop("steps")
+        self.assertIn({"name":"每日签到","status":"called"}, steps)
+        self.assertIn({"name":"完成一次对话","status":"skipped"}, steps)
         self.assertEqual(results[0].pop("tasks")[0]["reward"], 12)
         self.assertEqual(results, [dict(uid="u", status="success", detail="daily_complete",
                                         reward=12, done=1, total=1, before=0, after=0)])

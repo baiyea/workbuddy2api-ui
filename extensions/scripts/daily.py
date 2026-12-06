@@ -51,6 +51,7 @@ class TaskRows:
         self.labels = labels
         self.secret = secret
         self.rows = {}
+        self.steps = []
         self.partial = False
 
     def item(self, key, title=None):
@@ -61,12 +62,21 @@ class TaskRows:
             return None
         row = self.rows.setdefault(key, dict(id=key, name="", status="unknown",
                                              current=None, target=None, reward=None))
-        if (isinstance(title, str) and title.strip() and title.isprintable()
-                and len(title.encode("utf-8")) <= 240
-                and not (self.secret and self.secret in title)
-                and not re.search(r"https?://|bearer |[A-Za-z0-9_-]{40,}", title, re.I)):
+        if self.safe_title(title):
             row["name"] = title.strip()
         return row
+
+    def safe_title(self, title):
+        return (isinstance(title, str) and title.strip() and title.isprintable()
+                and len(title.encode("utf-8")) <= 240
+                and not (self.secret and self.secret in title)
+                and not re.search(r"https?://|bearer |[A-Za-z0-9_-]{40,}", title, re.I))
+
+    def step(self, name, status):
+        if len(self.steps) >= 128 or not self.safe_title(name):
+            self.partial = True
+            return
+        self.steps.append(dict(name=name.strip(), status=status))
 
     def growth(self, rows):
         for raw in rows:
@@ -171,6 +181,8 @@ def main():
         items = receipts.tasks.finish(receipts, status == "success")
         if items:
             row["tasks"] = items
+        if receipts.tasks.steps:
+            row["steps"] = receipts.tasks.steps
         if receipts.tasks.partial:
             row["tasks_partial"] = True
         print(json.dumps(row), file=output, flush=True)

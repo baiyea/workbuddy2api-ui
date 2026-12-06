@@ -316,8 +316,18 @@ func runDaily(ctx context.Context, root, dir, realm string, accounts []dailyAcco
 var assignedID = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,160}$`)
 
 func (r AccountResult) ValidProgress() bool {
-	if len(r.Tasks) > 512 {
+	if len(r.Tasks) > 512 || len(r.Steps) > 128 {
 		return false
+	}
+	for _, step := range r.Steps {
+		if step.Name == "" || len(step.Name) > 240 || strings.IndexFunc(step.Name, unicode.IsControl) >= 0 {
+			return false
+		}
+		switch step.Status {
+		case "called", "skipped", "error", "unknown", "confirmed", "read", "claimed":
+		default:
+			return false
+		}
 	}
 	ids := make(map[string]bool, len(r.Tasks))
 	for _, t := range r.Tasks {
@@ -341,6 +351,7 @@ func (r AccountResult) ValidProgress() bool {
 
 func dailyEvent(line []byte) (AccountResult, bool) {
 	var e struct {
+		Steps                              []ExecutionStep
 		UID, Status, Detail                string
 		Before, After, Reward, Done, Total *int64
 		Tasks                              []AssignedTask
@@ -355,7 +366,7 @@ func dailyEvent(line []byte) (AccountResult, bool) {
 	if detail, ok := expected[e.Status]; !ok || (detail != e.Detail && !(e.Status == "failed" && e.Detail == "token_expired")) {
 		return AccountResult{}, false
 	}
-	r := AccountResult{UID: e.UID, Status: e.Status, Detail: e.Detail, Reward: e.Reward, Done: e.Done, Total: e.Total, Tasks: e.Tasks, TasksPartial: e.TasksPartial}
+	r := AccountResult{UID: e.UID, Status: e.Status, Detail: e.Detail, Reward: e.Reward, Done: e.Done, Total: e.Total, Steps: e.Steps, Tasks: e.Tasks, TasksPartial: e.TasksPartial}
 	for _, v := range []*int64{e.Before, e.After, e.Reward} {
 		if v != nil && *v < 0 {
 			return AccountResult{}, false

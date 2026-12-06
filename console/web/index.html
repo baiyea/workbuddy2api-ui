@@ -56,13 +56,133 @@
     <p class="task-note small">“成功”仅表示上游确认签到成功或今日已签到。汇总进度仅统计国内桌面成长任务或国际等级任务。</p>
     <p id="task-progress" class="small" hidden></p>
    </article>
-   <article id="task-detail" class="panel task-detail" hidden><div class="section-title"><h2 id="task-detail-title">执行详情</h2><button id="task-detail-close" class="quiet">关闭</button></div><p id="task-detail-meta" class="muted small"></p><pre id="task-accounts" class="task-accounts"></pre><div id="assigned-detail"></div><h3>脱敏日志摘要</h3><pre id="task-log" class="task-log"></pre><p id="task-log-truncated" class="muted small" hidden>日志已按服务端上限截断。</p></article>
+   <div class="task-jumps"><a href="#assigned-panel">执行清单 ↓</a><a href="#execution-history">执行记录 ↓</a></div>
+   <details class="panel task-catalog" open>
+    <summary>任务清单</summary>
+    <p class="small">获取积分的常见任务及相关活动。实际下发项目和奖励取决于账号、解锁进度及活动规则。切换地区只影响此清单。</p>
+    <fieldset>
+    <legend class="sr-only">查看任务清单</legend>
+    <input class="sr-only" id="catalog-view-cn" type="radio" name="catalog-view" aria-controls="catalog-cn" checked><label for="catalog-view-cn">国内版</label>
+    <input class="sr-only" id="catalog-view-intl" type="radio" name="catalog-view" aria-controls="catalog-intl"><label for="catalog-view-intl">国际版</label>
+    <section id="catalog-cn" aria-label="国内版任务清单">
+     <div class="catalog-group">
+      <h3>签到与互动</h3>
+      <ul>
+       <li>每日签到</li>
+       <li>活跃上报</li>
+       <li>补签</li>
+       <li>连登兑换</li>
+       <li>猫猫旅行</li>
+       <li>盲盒</li>
+       <li>抽奖</li>
+       <li>礼包/补偿</li>
+       <li>徽章</li>
+       <li>Buddy 信息</li>
+      </ul>
+     </div>
+     <div class="catalog-group">
+      <h3>成长中心</h3>
+      <ul>
+       <li>设计创意模式</li>
+       <li>探索优秀灵感</li>
+       <li>体验资料库</li>
+       <li>腾讯轻量云专家</li>
+       <li>和平精英主题</li>
+       <li>发现应用</li>
+       <li>企鹅教师助手</li>
+       <li>GLM-5.2模型对话</li>
+       <li>夜猫子活动</li>
+       <li>召唤3次专家团</li>
+       <li>领取Buddy</li>
+       <li>和AI聊天5次</li>
+       <li>分享技能给好友</li>
+       <li>召唤5次专家</li>
+       <li>使用5个模板</li>
+       <li>设置自动化任务</li>
+       <li>无畏契约拼豆专家</li>
+       <li>中国电商运营专家</li>
+       <li>抖音策略师</li>
+       <li>商家宣传页与海报设计师</li>
+       <li>直播电商教练</li>
+      </ul>
+     </div>
+     <div class="catalog-group">
+      <h3>连续任务</h3>
+      <p class="small">按顺序解锁。前六项在小程序，最后一项在电脑端。</p>
+      <ul>
+       <li>小程序对话</li>
+       <li>小程序专家对话</li>
+       <li>小程序对话5次</li>
+       <li>小程序定时任务</li>
+       <li>小程序GLM5.2</li>
+       <li>小程序对话10次</li>
+       <li>PC灵感功能</li>
+      </ul>
+     </div>
+     <div class="catalog-group">
+      <h3>限时活动 · 星巴克协作</h3>
+      <ul>
+       <li>与 AI 对话3次</li>
+       <li>召唤专家并对话</li>
+       <li data-manual>解锁 App 强大能力<small>需手机端</small></li>
+      </ul>
+     </div>
+     <div class="catalog-group">
+      <h3>限时活动 · 记者节福利活动</h3>
+      <ul>
+       <li>体验「媒体工作助理」专家</li>
+       <li>体验「采访素材整理」技能</li>
+       <li data-manual>体验「内容发布排期」灵感<small>需桌面端</small></li>
+      </ul>
+     </div>
+     <div class="catalog-group" data-manual>
+      <h3>需手动完成</h3>
+      <p class="small">当前接入不会操作本机桌面客户端或代为关注公众号。</p>
+      <ul>
+       <li>桌面端对话</li>
+       <li>尝鲜热门技能</li>
+       <li>工作台搭建师</li>
+       <li>关注公众号</li>
+      </ul>
+     </div>
+    </section>
+    <section id="catalog-intl" aria-label="国际版任务清单">
+     <div class="catalog-group">
+      <h3>签到与活跃</h3>
+      <p class="small">签到仅在活动开放时执行。</p>
+      <ul>
+       <li>每日签到</li>
+       <li>活跃上报</li>
+       <li>账号保活</li>
+       <li>网页对话</li>
+      </ul>
+     </div>
+     <div class="catalog-group" data-claim-only>
+      <h3>等级任务</h3>
+      <p class="small">查询进度，尝试领取已达标的奖励。未达标的任务需自行完成，微信绑定需在官方客户端确认。</p>
+      <ul>
+       <li>完成一次对话</li>
+       <li>完成技能安装</li>
+       <li data-manual>链接微信<small>需手动绑定</small></li>
+       <li>召唤一次专家</li>
+       <li>使用一次模板</li>
+      </ul>
+     </div>
+    </section>
+    </fieldset>
+   </details>
    <article class="panel assigned-panel" id="assigned-panel">
-    <h2>账号任务清单</h2>
-    <p class="small task-note">显示最近一轮各账号实际下发的任务和领取回执。已领取不代表本轮到账，缺少回执的字段显示“未确认”。</p>
+    <h2>执行清单</h2>
+    <details class="execution-scope" id="execution-scope">
+     <summary>WorkBuddy-Daily 可执行项目</summary>
+     <p class="small task-note">上游根据账号、活动和解锁情况决定执行或跳过。需手动完成的项目见上方任务清单。</p>
+    </details>
+    <h3 id="execution-round">最近一轮</h3>
+    <p class="small task-note">按账号列出执行步骤、平台下发的任务和领取回执。已领取不代表本轮到账，缺少回执的字段显示“未确认”。</p>
     <div id="assigned-latest"></div>
    </article>
-   <div class="section-title"><h2>最近执行记录</h2><span class="muted small">含旧任务历史</span></div>
+   <div id="execution-history" class="section-title"><h2>执行记录</h2><span class="muted small">含旧任务历史</span></div>
+   <article id="task-detail" class="panel task-detail" hidden><div class="section-title"><h2 id="task-detail-title">执行详情</h2><button id="task-detail-close" class="quiet">关闭</button></div><p id="task-detail-meta" class="muted small"></p><pre id="task-accounts" class="task-accounts"></pre><div id="assigned-detail"></div><h3>脱敏日志摘要</h3><pre id="task-log" class="task-log"></pre><p id="task-log-truncated" class="muted small" hidden>日志已按服务端上限截断。</p></article>
    <div class="panel table-wrap"><table><thead><tr><th>任务</th><th>状态</th><th>开始时间</th><th>来源</th><th>操作</th></tr></thead><tbody id="task-history-body"></tbody></table><p id="task-history-empty" class="empty">还没有任务记录。</p></div><button id="task-more" class="secondary task-more" hidden>加载更早记录</button>
   </section>
   <section class="page" data-page="chat" hidden><div class="page-heading"><div><p class="eyebrow">PLAYGROUND</p><h1>让模型回答一个问题</h1><p class="muted">真实请求经过同一账号池。对话只保留在当前页面，刷新即清空。</p></div><button id="clear-chat" class="secondary">清空对话</button></div>
