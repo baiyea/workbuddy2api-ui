@@ -20,7 +20,7 @@ OpenAI SDK 的 Base URL 使用 `http://127.0.0.1:7863/v1`；Anthropic SDK 使用
 
 Responses 不提供 response 存储/检索/删除、后台执行、WebSocket 或 Files API。`previous_response_id`、`conversation`、模板 `prompt`、`context_management`、`store:true`、`background:true` 返回 400；多轮请发送完整历史。文件仓库引用、加密推理及无法转换的关键字段也会明确拒绝。
 
-Messages 固定使用 `anthropic-version: 2023-06-01`，不接受 `anthropic-beta`、查询参数或压缩请求体。显式 `tool_choice`、工具 `strict`/服务端工具字段、cache/citations 元数据、非空 thinking 签名/redacted thinking、`thinking.display`、`tool_result.is_error:true`、`output_format` 及服务端状态字段返回带路径的 400；`output_config` 仅支持 effort。工具 input_schema 会传递，但 Messages 不提供 schema 输出约束。未知用量保持 `null`，不会估算或补零。
+Messages 固定使用 `anthropic-version: 2023-06-01`，不接受 `anthropic-beta`、查询参数或压缩请求体。显式 `tool_choice`、工具 `strict`/服务端工具字段、cache/citations 元数据、非空 thinking 签名/redacted thinking、`thinking.display`、`output_format` 及服务端状态字段返回带路径的 400；`output_config` 仅支持 effort。`tool_result.is_error: true` 在对应工具消息正文前加上 `Tool execution failed.`，保留调用 ID 和错误详情。工具 input_schema 会传递，但 Messages 不提供 schema 输出约束。未知用量保持 `null`，不会估算或补零。
 
 ## 逐项测试模型能力
 
