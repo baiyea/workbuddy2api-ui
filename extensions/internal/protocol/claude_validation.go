@@ -54,7 +54,7 @@ func validateClaudeRequest(raw []byte, input *dto.ClaudeRequest) error {
 		}
 	}
 	if v, ok := f["system"]; ok {
-		if err := validateClaudeContent(v, "system", "system"); err != nil {
+		if err := validateClaudeContent(v, "system", "system", false); err != nil {
 			return err
 		}
 	}
@@ -132,7 +132,7 @@ func validateClaudeRequest(raw []byte, input *dto.ClaudeRequest) error {
 		if role != "user" && role != "assistant" {
 			return errors.New(p + ".role 无效")
 		}
-		if err := validateClaudeContent(msg["content"], p+".content", role); err != nil {
+		if err := validateClaudeContent(msg["content"], p+".content", role, false); err != nil {
 			return err
 		}
 	}
@@ -160,13 +160,16 @@ func claudeString(raw []byte, path string, nonempty bool) error {
 	return nil
 }
 
-func validateClaudeContent(raw []byte, path, role string) error {
+func validateClaudeContent(raw []byte, path, role string, allowEmpty bool) error {
+	if allowEmpty && raw == nil {
+		return nil
+	}
 	var text *string
 	if json.Unmarshal(raw, &text) == nil && text != nil {
 		return nil
 	}
 	var blocks []json.RawMessage
-	if json.Unmarshal(raw, &blocks) != nil || len(blocks) == 0 {
+	if json.Unmarshal(raw, &blocks) != nil || blocks == nil || (len(blocks) == 0 && !allowEmpty) {
 		return errors.New(path + " 必须是文本或非空内容数组")
 	}
 	for i, raw := range blocks {
@@ -237,10 +240,11 @@ func validateClaudeContent(raw []byte, path, role string) error {
 			if err := requiredString(f, "tool_use_id", p); err != nil {
 				return err
 			}
-			if v, ok := f["is_error"]; ok && string(v) != "false" {
-				return errors.New(p + ".is_error 不支持错误语义转换")
+			flag := string(f["is_error"])
+			if flag != "" && flag != "true" && flag != "false" {
+				return errors.New(p + ".is_error 必须是布尔值")
 			}
-			if err := validateClaudeContent(f["content"], p+".content", "tool"); err != nil {
+			if err := validateClaudeContent(f["content"], p+".content", "tool", flag == "true"); err != nil {
 				return err
 			}
 		case "image", "document":

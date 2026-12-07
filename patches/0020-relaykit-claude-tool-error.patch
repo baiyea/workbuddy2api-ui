@@ -1,0 +1,34 @@
+--- a/third_party/relaykit/relayconvert/internal/claude_messages/to_oai_chat_req.go
++++ b/third_party/relaykit/relayconvert/internal/claude_messages/to_oai_chat_req.go
+@@ -258,16 +258,28 @@
+ 						Name:       &toolName,
+ 						ToolCallId: mediaMsg.ToolUseId,
+ 					}
++					failed := mediaMsg.IsError != nil && *mediaMsg.IsError
++					var text string
+ 					if mediaMsg.IsStringContent() {
+-						oaiToolMessage.SetStringContent(mediaMsg.GetStringContent())
++						text = mediaMsg.GetStringContent()
+ 					} else {
+-						content, media := claudeToolResultToChat(mediaMsg.ParseMediaContent())
+-						oaiToolMessage.SetStringContent(content)
++						blocks := mediaMsg.ParseMediaContent()
++						var media []dto.MediaContent
++						if !failed || len(blocks) > 0 {
++							text, media = claudeToolResultToChat(blocks)
++						}
+ 						// A Chat tool message only carries text. Images from the tool result
+ 						// join the user message this Claude message becomes, which lands right
+ 						// after the tool batch and keeps the tool messages contiguous.
+ 						mediaMessages = append(mediaMessages, media...)
+ 					}
++					if failed {
++						if text != "" {
++							text = "\n" + text
++						}
++						text = "Tool execution failed." + text
++					}
++					oaiToolMessage.SetStringContent(text)
+ 					openAIMessages = append(openAIMessages, oaiToolMessage)
+ 				}
+ 			}

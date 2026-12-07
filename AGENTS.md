@@ -114,7 +114,7 @@ node --test console/web_test.cjs
 
 公共 `POST /v1/responses` 使用模型 API Key（Bearer），`POST /v1/messages` 使用同一个 Key（`x-api-key`）和固定 `anthropic-version: 2023-06-01`。入口调用 `protocol.Serve`，每请求独立转换状态；其他 OpenAI 路径不变。未知用量保持 `null`、真实零保留、最后明确累计值优先；JSON 与 SSE 累计 32 MiB，SSE 单帧 8 MiB。不得宣称完整 OpenAI、Anthropic 或 Claude Code 兼容。
 
-Responses 仅无状态 POST 创建；有状态字段、store/background true、无法解析的 Files 引用与 opaque 推理拒绝。Messages 的显式 tool_choice、strict 工具、cache/citations、非空签名、thinking.display、is_error:true、output_format 与服务端字段拒绝；budget_tokens 仅近似映射到 effort。JSON Schema 只负责可表达字段的传递，不验证/修复模型生成结果。精确边界与历史补丁见 `docs/superpowers/specs/2026-10-10-protocol-conversion.md`。
+Responses 仅无状态 POST 创建；有状态字段、store/background true、无法解析的 Files 引用与 opaque 推理拒绝。Messages 的显式 tool_choice、strict 工具、cache/citations、非空签名、thinking.display、output_format 与服务端字段拒绝；budget_tokens 仅近似映射到 effort。`tool_result.is_error: true` 在对应工具消息正文前加上 `Tool execution failed.`，保留调用 ID 和错误详情。JSON Schema 只负责可表达字段的传递，不验证/修复模型生成结果。精确边界与历史补丁见 `docs/superpowers/specs/2026-10-10-protocol-conversion.md`。
 
 网页 `POST /admin/messages` 沿用管理会话、同源、CSRF 和退出取消，代理至带 owner 的 `/internal/v1/messages`。请求 envelope 为 `{conversation_id, request}`；ID 限 `[A-Za-z0-9_-]{1,128}`，request 为完整 Anthropic 转换请求，不加私有字段。bridge 有界读取并验证 envelope，通过 `WithConversation` 注入可信上下文，由 adapter 写入 OpenAI `conversationId`；不接受公共私有头伪造会话。体积限制沿用 `server.max_body_mb`，包含管理 envelope。
 

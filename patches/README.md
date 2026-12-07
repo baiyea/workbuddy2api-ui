@@ -225,3 +225,7 @@ identity and concurrency guarantees and the removal regressions pass without it.
 ### 0019-daily-sign-confirmation.patch
 
 国内版的签到状态回读必须同时通过 HTTP 和业务码校验。国际版仅在上游明确返回布尔值或 0、1 时采信对应状态，避免把字符串 `"false"` 记为已签到。用 scripts/check.sh 和隔离验收覆盖错误响应与异常字段。上游具备同等校验并通过回归测试时移除。
+
+### 0020-relaykit-claude-tool-error.patch
+
+Chat Completions 的工具消息没有独立的失败字段。Claude 工具结果标记失败时，在对应工具消息的正文前加上 `Tool execution failed.`，保留调用 ID、错误详情及原有媒体转换。用 Anthropic 包的 `TestResumeAfterToolError` 验证混合成功与失败的工具历史。上游提供等价的失败标记并通过这些测试后可移除此补丁。

@@ -112,6 +112,36 @@ func TestToolDefinitionsCallsAndResults(t *testing.T) {
 	}
 }
 
+// Claude Code replays failed and successful tool results together on resume.
+func TestResumeAfterToolError(t *testing.T) {
+	for _, tc := range []struct{ name, content, want string }{
+		{"string", `,"content":"permission denied"`, "Tool execution failed.\npermission denied"},
+		{"blocks", `,"content":[{"type":"text","text":"denied"},{"type":"text","text":"by user"}]`, "Tool execution failed.\ndenied\nby user"},
+		{"empty string", `,"content":""`, "Tool execution failed."},
+		{"omitted content", "", "Tool execution failed."},
+		{"empty blocks", `,"content":[]`, "Tool execution failed."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"model":"mock","max_tokens":32,"messages":[
+				{"role":"user","content":"check"},
+				{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"Bash","input":{}},{"type":"tool_use","id":"b","name":"Read","input":{}}]},
+				{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","is_error":true` + tc.content + `},{"type":"tool_result","tool_use_id":"b","is_error":false,"content":"ok"}]},
+				{"role":"user","content":"continue"}]}`
+			chat, _ := convertFixture(t, body, textResponse)
+			msgs := chat["messages"].([]any)
+			if len(msgs) != 5 {
+				t.Fatalf("messages=%v", msgs)
+			}
+			for i, want := range []struct{ id, name, content string }{{"a", "Bash", tc.want}, {"b", "Read", "ok"}} {
+				msg := msgs[i+2].(map[string]any)
+				if msg["role"] != "tool" || msg["tool_call_id"] != want.id || msg["name"] != want.name || msg["content"] != want.content {
+					t.Fatalf("message %d = %v", i+2, msg)
+				}
+			}
+		})
+	}
+}
+
 func mustJSON(t *testing.T, value any) []byte {
 	t.Helper()
 	raw, err := json.Marshal(value)
