@@ -20,6 +20,8 @@ func TestClaudeNestedValidation(t *testing.T) {
 		{"tool_choice", `{"type":"any"}`, "tool_choice"},
 		{"temperature", `0.5`, ""},
 		{"temperature", `null`, "temperature"},
+		{"top_p", `0.9`, ""},
+		{"top_k", `3`, ""},
 		{"top_p", `1.2`, "top_p"},
 		{"top_k", `-1`, "top_k"},
 		{"stop_sequences", `[null]`, "stop_sequences[0]"},
@@ -43,6 +45,7 @@ func TestClaudeNestedValidation(t *testing.T) {
 		{"messages", `[{"role":"user","content":[{"type":"image","source":{"type":"url","url":"https://example.com/a.png"}}]}]`, ""},
 		{"messages", `[{"role":"user","content":[{"type":"image","source":{"type":"url","url":"file:///private"}}]}]`, "messages[0].content[0].source.url"},
 		{"messages", `[{"role":"user","content":[{"type":"document","source":{"type":"text","media_type":"text/plain","data":"document"}}]}]`, ""},
+		{"messages", `[{"role":"assistant","content":[{"type":"document","source":{"type":"text","media_type":"text/plain","data":"document"}}]}]`, ""},
 		{"messages", `[{"role":"user","content":[{"type":"document","source":{"type":"file","file_id":"opaque"}}]}]`, "messages[0].content[0].source"},
 		{"system", `[{"type":"text","text":"hi","extra":1}]`, "system[0].extra"},
 		{"messages", `[{"role":"user","content":[{"type":"text","text":"hi","extra":1}]}]`, "messages[0].content[0].extra"},
@@ -52,7 +55,7 @@ func TestClaudeNestedValidation(t *testing.T) {
 			_ = json.Unmarshal([]byte(base), &fields)
 			fields[tc.key] = json.RawMessage(tc.value)
 			raw, _ := json.Marshal(fields)
-			_, _, _, err := parseRequest(raw, types.RelayFormatClaude)
+			_, _, _, err := parseRequest(raw, types.RelayFormatClaude, "2023-06-01")
 			if tc.path == "" {
 				if err != nil {
 					t.Fatal(err)

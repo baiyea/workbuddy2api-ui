@@ -515,6 +515,8 @@ test('protocol buttons synchronize, preserve same-protocol history and generate 
   assert.equal(get('api-endpoint').value,'http://console.test/v1/messages');
   assert.match(get('protocol-support').textContent,/Beta 测试/);
   assert.match(get('api-example').textContent,/anthropic-version: 2023-06-01/);
+  assert.match(get('api-auth').textContent,/x-api-key.*Bearer/);
+  assert.match(get('api-auth').textContent,/2023-06-01.*2026-10-21/);
   assert.match(get('api-example').textContent,/global:real-model/);
   assert.doesNotMatch(get('api-example').textContent,/never-copy-this-secret/);
   assert.equal(get('effort').hidden,true);assert.equal(get('max-tokens').hidden,false);

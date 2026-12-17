@@ -162,6 +162,8 @@ curl -N http://127.0.0.1:7863/v1/messages \
   -d '{"model":"global:模型ID","max_tokens":1024,"messages":[{"role":"user","content":"你好"}],"stream":true}'
 ```
 
+Anthropic 新版 SDK 可直接使用 `Authorization: Bearer 你的APIKey` 和 `anthropic-version: 2026-10-21`。上面的旧版请求仍然可用。
+
 [API 接入与兼容范围](docs/api.md#api-调用与范围) · [逐项测试模型能力](docs/api.md#逐项测试模型能力) · [各模型支持情况](docs/superpowers/verification/all-model-capability-table-20261011.md)
 
 ### 自动获取积分

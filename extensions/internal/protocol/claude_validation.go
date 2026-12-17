@@ -12,9 +12,15 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 )
 
+const ClaudeVersion2026 = "2026-10-21"
+
 // Validate raw nested shapes before RelayKit decodes its any fields permissively.
-func validateClaudeRequest(raw []byte, input *dto.ClaudeRequest) error {
-	f, err := claudeObject(raw, "", "model max_tokens messages system stream temperature top_p top_k stop_sequences tools thinking output_config")
+func validateClaudeRequest(raw []byte, input *dto.ClaudeRequest, version string) error {
+	allowed := "model max_tokens messages system stream stop_sequences tools thinking output_config"
+	if version != ClaudeVersion2026 {
+		allowed += " temperature top_p top_k"
+	}
+	f, err := claudeObject(raw, "", allowed)
 	if err != nil {
 		return err
 	}
@@ -54,7 +60,7 @@ func validateClaudeRequest(raw []byte, input *dto.ClaudeRequest) error {
 		}
 	}
 	if v, ok := f["system"]; ok {
-		if err := validateClaudeContent(v, "system", "system", false); err != nil {
+		if err := validateClaudeContent(v, "system", "system", false, version); err != nil {
 			return err
 		}
 	}
@@ -132,7 +138,7 @@ func validateClaudeRequest(raw []byte, input *dto.ClaudeRequest) error {
 		if role != "user" && role != "assistant" {
 			return errors.New(p + ".role 无效")
 		}
-		if err := validateClaudeContent(msg["content"], p+".content", role, false); err != nil {
+		if err := validateClaudeContent(msg["content"], p+".content", role, false, version); err != nil {
 			return err
 		}
 	}
@@ -160,7 +166,7 @@ func claudeString(raw []byte, path string, nonempty bool) error {
 	return nil
 }
 
-func validateClaudeContent(raw []byte, path, role string, allowEmpty bool) error {
+func validateClaudeContent(raw []byte, path, role string, allowEmpty bool, version string) error {
 	if allowEmpty && raw == nil {
 		return nil
 	}
@@ -185,6 +191,9 @@ func validateClaudeContent(raw []byte, path, role string, allowEmpty bool) error
 		case "text":
 			allowed += " text"
 		case "image", "document":
+			if version == ClaudeVersion2026 && role == "assistant" && head.Type == "document" {
+				return errors.New(p + " 在 2026-10-21 版本中不支持 assistant 文档块")
+			}
 			if role == "system" {
 				return errors.New(p + " 仅支持文本")
 			}
@@ -244,7 +253,7 @@ func validateClaudeContent(raw []byte, path, role string, allowEmpty bool) error
 			if flag != "" && flag != "true" && flag != "false" {
 				return errors.New(p + ".is_error 必须是布尔值")
 			}
-			if err := validateClaudeContent(f["content"], p+".content", "tool", flag == "true"); err != nil {
+			if err := validateClaudeContent(f["content"], p+".content", "tool", flag == "true", version); err != nil {
 				return err
 			}
 		case "image", "document":

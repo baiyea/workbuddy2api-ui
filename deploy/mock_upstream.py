@@ -95,7 +95,7 @@ class Handler(BaseHTTPRequestHandler):
                     time.sleep(.025)
                 return
             self.wfile.write(payload)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             if slow:
                 with state_lock:
                     cancelled.append(request.get('conversationId'))
