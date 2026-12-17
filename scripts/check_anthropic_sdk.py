@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Probe text/tools with anthropic==0.67.0 and httpx==0.28.1.
+"""Probe text/tools with the pinned legacy and current Anthropic SDKs.
 
 Default: in-memory responses only. --url enables an explicitly selected local
 isolated gateway; neither fixtures nor a mock gateway prove real model support.
@@ -8,12 +8,18 @@ production image; SDK 0.67.0 fails raw SSE type parsing under Python 3.14.
 """
 import argparse
 import json
+import os
 import sys
 from importlib.metadata import version
 from urllib.parse import urlsplit
 
-import httpx
 from anthropic import Anthropic
+
+MODERN = version("anthropic").startswith("2.")
+if MODERN:
+    import httpx2 as httpx
+else:
+    import httpx
 
 
 def message(input_tokens, output_tokens):
@@ -47,9 +53,14 @@ def mock_transport(input_tokens, output_tokens):
     def respond(request):
         assert request.method == "POST"
         assert request.url.path == "/v1/messages"
-        assert request.headers["anthropic-version"] == "2023-06-01"
-        assert request.headers["x-api-key"] == "fixture-api"
-        assert "authorization" not in request.headers
+        if MODERN:
+            assert request.headers["anthropic-version"] == "2026-10-21"
+            assert request.headers["authorization"] == "Bearer fixture-api"
+            assert "x-api-key" not in request.headers
+        else:
+            assert request.headers["anthropic-version"] == "2023-06-01"
+            assert request.headers["x-api-key"] == "fixture-api"
+            assert "authorization" not in request.headers
         body = json.loads(request.content)
         assert body["model"] == "cn:mock-model" and body["max_tokens"] == 32
         if body.get('tools'):
@@ -161,7 +172,7 @@ def check_tools(client, model, expected_input, expected_output):
 
 def check_interleaved(client, model):
     request = dict(model=model, max_tokens=64,
-                   messages=[{'role': 'user', 'content': 'fixture-interleaved-claude'}],
+                   messages=[{'role': 'user', 'content': 'fixture-interleaved-claude-' + ('v2' if MODERN else 'legacy')}],
                    tools=[{'name': 'check', 'input_schema': {'type': 'object'}}])
     def verify(reply):
         calls = [b for b in reply.content if b.type == 'tool_use']
@@ -191,8 +202,11 @@ def main():
     parser.add_argument("--key", choices=("fixture-api", "legacy-api"), default="fixture-api")
     parser.add_argument("--model", default="global:mock-model")
     args = parser.parse_args()
+    for name in list(os.environ):
+        if name.startswith("ANTHROPIC_"):
+            del os.environ[name]
     print(f"python={sys.version.split()[0]} anthropic={version('anthropic')} "
-          f"httpx={version('httpx')}", flush=True)
+          f"{httpx.__name__}={version(httpx.__name__)}", flush=True)
     cases = [("local gateway", 1, 1)] if args.url else [
         ("mock unknown→known", 3, 2), ("mock unknown→unknown", None, None),
         ("mock real zero", 0, 0)]
@@ -201,13 +215,10 @@ def main():
         print(label, flush=True)
         transport = None if args.url else mock_transport(input_tokens, output_tokens)
         # No ambient auth token, proxy, or redirects may escape the fixture target.
-        with Anthropic(api_key=args.key if args.url else "fixture-api", auth_token="",
+        with Anthropic(api_key=args.key if args.url else "fixture-api",
                        base_url=args.url or "http://localhost", max_retries=0,
                        http_client=httpx.Client(transport=transport, trust_env=False,
                                                 follow_redirects=False, timeout=10)) as client:
-            # Constructor None would import the environment token; remove the
-            # explicit empty token afterward so no empty Bearer header is sent.
-            client.auth_token = None
             try:
                 check(client, args.model if args.url else "cn:mock-model",
                       "mock-runtime-ok" if args.url else "你好", input_tokens, output_tokens)

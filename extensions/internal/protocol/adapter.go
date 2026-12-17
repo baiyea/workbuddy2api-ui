@@ -34,7 +34,7 @@ func Serve(w http.ResponseWriter, r *http.Request, next http.Handler, apiKey str
 		WriteError(w, 400, "请求体必须是 UTF-8 JSON 对象", format)
 		return
 	}
-	input, model, stream, err := parseRequest(raw, format)
+	input, model, stream, err := parseRequest(raw, format, r.Header.Get("anthropic-version"))
 	if err != nil {
 		WriteError(w, 400, err.Error(), format)
 		return
@@ -344,7 +344,7 @@ func WriteError(w http.ResponseWriter, code int, message string, format types.Re
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-func parseRequest(raw []byte, format types.RelayFormat) (any, string, bool, error) {
+func parseRequest(raw []byte, format types.RelayFormat, claudeVersion string) (any, string, bool, error) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil || fields == nil {
 		return nil, "", false, errors.New("请求体必须是单个 JSON 对象")
@@ -376,7 +376,7 @@ func parseRequest(raw []byte, format types.RelayFormat) (any, string, bool, erro
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return nil, "", false, err
 	}
-	if err := validateClaudeRequest(raw, &req); err != nil {
+	if err := validateClaudeRequest(raw, &req, claudeVersion); err != nil {
 		return nil, "", false, err
 	}
 	return &req, req.Model, req.Stream != nil && *req.Stream, nil

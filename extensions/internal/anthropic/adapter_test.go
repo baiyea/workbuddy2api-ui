@@ -84,6 +84,56 @@ func TestExistingPathsPassThroughUnchanged(t *testing.T) {
 	}
 }
 
+func TestMessagesCredentialsAndVersions(t *testing.T) {
+	for _, version := range []string{"2023-06-01", "2026-10-21"} {
+		for _, mode := range []string{"key", "bearer", "both"} {
+			t.Run(version+"/"+mode, func(t *testing.T) {
+				r := request(textRequest)
+				r.Header.Set("anthropic-version", version)
+				if mode == "bearer" {
+					r.Header.Del("x-api-key")
+				}
+				if mode != "key" {
+					r.Header.Set("Authorization", "Bearer fixture-api")
+				}
+				w := httptest.NewRecorder()
+				New(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Header.Get("Authorization") != "Bearer fixture-api" || r.Header.Get("x-api-key") != "" {
+						t.Fatal("unexpected downstream credentials")
+					}
+					io.WriteString(w, textResponse)
+				}), "fixture-api", 0).ServeHTTP(w, r)
+				if w.Code != 200 || !strings.Contains(w.Body.String(), "你好") {
+					t.Fatalf("status=%d body=%s", w.Code, w.Body)
+				}
+			})
+		}
+	}
+}
+
+func TestMessages2026RejectsRemovedFields(t *testing.T) {
+	for _, field := range []string{"temperature", "top_p", "top_k"} {
+		r := request(strings.Replace(textRequest, "{", `{"`+field+`":0,`, 1))
+		r.Header.Set("anthropic-version", "2026-10-21")
+		w := httptest.NewRecorder()
+		New(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			t.Fatal("removed field reached chat")
+		}), "fixture-api", 0).ServeHTTP(w, r)
+		if w.Code != 400 {
+			t.Fatalf("%s: status=%d", field, w.Code)
+		}
+		assertMessageFragment(t, w, 400, field)
+	}
+	r := request(`{"model":"mock","max_tokens":1,"messages":[{"role":"assistant","content":[{"type":"document","source":{"type":"text","media_type":"text/plain","data":"hi"}}]}]}`)
+	r.Header.Set("anthropic-version", "2026-10-21")
+	w := httptest.NewRecorder()
+	New(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("assistant document reached chat")
+	}), "fixture-api", 0).ServeHTTP(w, r)
+	assertError(t, w, 400)
+	assertMessageFragment(t, w, 400, "messages[0].content[0]")
+}
+
 func TestRejectInvalidRequestsBeforeNext(t *testing.T) {
 	base := `{"model":"global:mock","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}`
 	field := func(name, value string) string {
@@ -108,7 +158,17 @@ func TestRejectInvalidRequestsBeforeNext(t *testing.T) {
 		{name: "admin key", edit: func(r *http.Request) { r.Header.Set("x-api-key", "mock-admin-key") }, code: 401},
 		{name: "bridge key", edit: func(r *http.Request) { r.Header.Set("x-api-key", "mock-bridge-key") }, code: 401},
 		{name: "missing key", edit: func(r *http.Request) { r.Header.Del("x-api-key") }, code: 401},
-		{name: "bearer alone", edit: func(r *http.Request) { r.Header.Del("x-api-key"); r.Header.Set("Authorization", "Bearer fixture-api") }, code: 401},
+		{name: "wrong bearer", edit: func(r *http.Request) { r.Header.Del("x-api-key"); r.Header.Set("Authorization", "Bearer wrong") }, code: 401},
+		{name: "conflicting bearer", edit: func(r *http.Request) { r.Header.Set("Authorization", "Bearer wrong") }, code: 401},
+		{name: "conflicting API key", edit: func(r *http.Request) {
+			r.Header.Set("x-api-key", "wrong")
+			r.Header.Set("Authorization", "Bearer fixture-api")
+		}, code: 401},
+		{name: "empty authorization", edit: func(r *http.Request) { r.Header.Set("Authorization", "") }, code: 401},
+		{name: "malformed bearer", edit: func(r *http.Request) { r.Header.Set("Authorization", "Basic fixture-api") }, code: 401},
+		{name: "repeated authorization", edit: func(r *http.Request) {
+			r.Header["Authorization"] = []string{"Bearer fixture-api", "Bearer fixture-api"}
+		}, code: 401},
 		{name: "ambiguous key", edit: func(r *http.Request) { r.Header.Add("x-api-key", "wrong") }, code: 401},
 		{name: "no configured key", key: "empty", code: 401},
 		{name: "missing version", edit: func(r *http.Request) { r.Header.Del("anthropic-version") }, code: 400},
@@ -480,7 +540,8 @@ func TestRequestIsolationAndTrustedConversation(t *testing.T) {
 	for _, trusted := range []bool{false, true} {
 		t.Run(fmt.Sprint(trusted), func(t *testing.T) {
 			r := request(textRequest)
-			for _, key := range []string{"Authorization", "Cookie", "X-Console-Owner", "X-WB2A-Conversation-ID", "X-Conversation-ID", "X-Conversation-Request-ID", "X-Trace-ID", "Anthropic-Dangerous-Direct-Browser-Access", "Content-Length", "Accept-Encoding"} {
+			r.Header.Set("Authorization", "Bearer fixture-api")
+			for _, key := range []string{"Cookie", "X-Console-Owner", "X-WB2A-Conversation-ID", "X-Conversation-ID", "X-Conversation-Request-ID", "X-Trace-ID", "Anthropic-Dangerous-Direct-Browser-Access", "Content-Length", "Accept-Encoding"} {
 				r.Header.Set(key, "public-spoof")
 			}
 			r.URL.RawPath = "/v1/%6dessages"

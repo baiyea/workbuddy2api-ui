@@ -43,7 +43,7 @@ console（独立 Go 服务，内嵌 HTML/CSS/JavaScript）
 | `extensions/cmd/server/extension.go` | core 初始化、密钥、桥接和任务生命周期接线。 |
 | `extensions/internal/bridge/` | 内部管理接口，复用公共能力。 |
 | `extensions/internal/protocol/` | 共享 RelayKit 请求/JSON/SSE 转换、输入校验、有界传输、真实可空用量和取消。 |
-| `extensions/internal/responses/`、`extensions/internal/anthropic/` | Responses Bearer / Messages x-api-key 入口、路由限制与可信会话接线。 |
+| `extensions/internal/responses/`、`extensions/internal/anthropic/` | Responses Bearer / Messages x-api-key 或 Bearer 入口、路由限制与可信会话接线。 |
 | `extensions/third_party/relaykit/` | 固定 New API 独立模块快照、SOURCE.json 摘要、原路径和许可；修正通过 patches。 |
 | `extensions/internal/oauth/`、`extensions/internal/pool/` | 授权流程、账号热加载等扩展。 |
 | `extensions/internal/scheduler/`、`extensions/internal/taskrun/` | 任务目录、执行观察、单运行器和持久历史。 |
@@ -112,23 +112,27 @@ node --test console/web_test.cjs
 
 ### Responses / Anthropic 协议验证
 
-公共 `POST /v1/responses` 使用模型 API Key（Bearer），`POST /v1/messages` 使用同一个 Key（`x-api-key`）和固定 `anthropic-version: 2023-06-01`。入口调用 `protocol.Serve`，每请求独立转换状态；其他 OpenAI 路径不变。未知用量保持 `null`、真实零保留、最后明确累计值优先；JSON 与 SSE 累计 32 MiB，SSE 单帧 8 MiB。不得宣称完整 OpenAI、Anthropic 或 Claude Code 兼容。
+公共 `POST /v1/responses` 使用模型 API Key（Bearer），`POST /v1/messages` 使用同一个 Key（`x-api-key` 或 Bearer），两种认证均支持 `anthropic-version` 为 `2023-06-01` 或 `2026-10-21`。同时提供两种认证时必须都有效。版本差异见 [API 接入文档](docs/api.md#api-调用与范围)。入口调用 `protocol.Serve`，每请求独立转换状态；其他 OpenAI 路径不变。未知用量保持 `null`、真实零保留、最后明确累计值优先；JSON 与 SSE 累计 32 MiB，SSE 单帧 8 MiB。不得宣称完整 OpenAI、Anthropic 或 Claude Code 兼容。
 
 Responses 仅无状态 POST 创建；有状态字段、store/background true、无法解析的 Files 引用与 opaque 推理拒绝。Messages 的显式 tool_choice、strict 工具、cache/citations、非空签名、thinking.display、output_format 与服务端字段拒绝；budget_tokens 仅近似映射到 effort。`tool_result.is_error: true` 在对应工具消息正文前加上 `Tool execution failed.`，保留调用 ID 和错误详情。JSON Schema 只负责可表达字段的传递，不验证/修复模型生成结果。精确边界与历史补丁见 `docs/superpowers/specs/2026-10-10-protocol-conversion.md`。
 
 网页 `POST /admin/messages` 沿用管理会话、同源、CSRF 和退出取消，代理至带 owner 的 `/internal/v1/messages`。请求 envelope 为 `{conversation_id, request}`；ID 限 `[A-Za-z0-9_-]{1,128}`，request 为完整 Anthropic 转换请求，不加私有字段。bridge 有界读取并验证 envelope，通过 `WithConversation` 注入可信上下文，由 adapter 写入 OpenAI `conversationId`；不接受公共私有头伪造会话。体积限制沿用 `server.max_body_mb`，包含管理 envelope。
 
-SDK 仅用于隔离测试，不进入镜像或生产依赖。使用 Python 3.12 临时虚拟环境安装 `anthropic==0.67.0 openai==2.6.1 httpx==0.28.1` 后执行：
+SDK 仅用于隔离测试，不进入镜像或生产依赖。使用两个 Python 3.12 临时虚拟环境分别安装 `anthropic==0.67.0 openai==2.6.1 httpx==0.28.1` 和 `anthropic==2.22.0`。TypeScript SDK 通过 npm 别名隔离。
 
 ```bash
 # 内存契约：未知/晚到/零用量、raw events、text_stream、工具与最终消息聚合
 /path/to/venv/bin/python scripts/check_anthropic_sdk.py
+/path/to/venv-v2/bin/python scripts/check_anthropic_sdk.py
+npm install --prefix /path/to/ts --ignore-scripts anthropic-old@npm:@anthropic-ai/sdk@0.137.0 anthropic-new@npm:@anthropic-ai/sdk@1.22.0
 # 实际访问验收脚本创建的隔离 mock 网关；执行后沿原机制清理
 WB2A_SDK_PYTHON=/path/to/venv/bin/python \
+WB2A_SDK_PYTHON_V2=/path/to/venv-v2/bin/python \
+WB2A_SDK_NODE_MODULES=/path/to/ts/node_modules \
 WB2A_RESPONSES_SDK_PYTHON=/path/to/venv/bin/python bash scripts/acceptance.sh
 ```
 
-验收保留 OpenAI 流式断言；两个 SDK 覆盖 create、raw 事件与最终对象、工具参数/ID/回填。`check_protocol_gateway.py` 在隔离 core 中检查 console → core → mock 的 JSON Schema 实际上游 payload、owner/CSRF/退出和断连取消；mock 的观测接口不进入生产。两个解释器变量未设置时各自跳过 SDK，不能报告对应 SDK 通过。实际网关 SDK 验收与内存 fixture、真实上游调用分开记录。Python 3.14 不作为 SDK 0.67.0 验收环境；不得为绕过解析失败而删断言。
+验收保留 OpenAI 流式断言；Python SDK 覆盖 create、raw 事件与最终对象、工具参数/ID/回填。`check_protocol_gateway.py` 在隔离 core 中检查 console → core → mock 的 JSON Schema 实际上游 payload、owner/CSRF/退出和断连取消；mock 的观测接口不进入生产。未设置对应变量时跳过该 SDK 验收，不能报告对应 SDK 通过。实际网关 SDK 验收与内存 fixture、真实上游调用分开记录。Python 3.14 不作为 SDK 0.67.0 验收环境；不得为绕过解析失败而删断言。
 
 `check.sh` 单独运行 RelayKit test/vet，并对 protocol/responses/anthropic 等关键 core 包运行 race。隔离验收读取镜像中 RelayKit LICENSE/NOTICE/THIRD-PARTY-LICENSES.md/SOURCE.json；桌面 prepare 保留这些随包文件。控制台页脚保留 New API 署名和原项目链接。
 

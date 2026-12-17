@@ -523,16 +523,21 @@ assert account["success_count"] == 4
 assert datetime.datetime.fromisoformat(account["last_success"]).year > 1
 '
 
-if [[ -n "${WB2A_SDK_PYTHON:-}" ]]; then
-  "$WB2A_SDK_PYTHON" "$repo_root/scripts/check_anthropic_sdk.py" \
+for sdk in "${WB2A_SDK_PYTHON:-}" "${WB2A_SDK_PYTHON_V2:-}"; do
+  [[ -n "$sdk" ]] || continue
+  "$sdk" "$repo_root/scripts/check_anthropic_sdk.py" \
     --url "http://127.0.0.1:$legacy_port" --key legacy-api --model global:mock-model
+done
+if [[ -n "${WB2A_SDK_NODE_MODULES:-}" ]]; then
+  NODE_PATH="$WB2A_SDK_NODE_MODULES" node "$repo_root/scripts/check_anthropic_sdk.cjs" "$legacy_port"
 fi
 if [[ -n "${WB2A_RESPONSES_SDK_PYTHON:-}" ]]; then
   "$WB2A_RESPONSES_SDK_PYTHON" "$repo_root/scripts/check_responses_sdk.py" \
     --url "http://127.0.0.1:$legacy_port" --key legacy-api --model global:mock-model
 fi
 compose_for "$legacy_project" "$legacy_port" exec -T core python3 - "http://127.0.0.1:$legacy_port" \
-  "${WB2A_SDK_PYTHON:+claude}" "${WB2A_RESPONSES_SDK_PYTHON:+responses}" \
+  "${WB2A_SDK_PYTHON:+claude-legacy}" "${WB2A_SDK_PYTHON_V2:+claude-v2}" \
+  "${WB2A_RESPONSES_SDK_PYTHON:+responses}" \
   < "$repo_root/scripts/check_protocol_gateway.py"
 
 acceptance_passed=true

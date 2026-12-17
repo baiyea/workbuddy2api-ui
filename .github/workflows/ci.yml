@@ -98,13 +98,24 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
       - name: Run SDK and isolated gateway acceptance
         run: |
           python -m venv "$RUNNER_TEMP/wb2a-sdk"
           sdk_python="$RUNNER_TEMP/wb2a-sdk/bin/python"
           "$sdk_python" -m pip install anthropic==0.67.0 openai==2.6.1 httpx==0.28.1
           "$sdk_python" scripts/check_anthropic_sdk.py
-          WB2A_SDK_PYTHON="$sdk_python" WB2A_RESPONSES_SDK_PYTHON="$sdk_python" bash scripts/acceptance.sh
+          python -m venv "$RUNNER_TEMP/wb2a-sdk-v2"
+          sdk_v2="$RUNNER_TEMP/wb2a-sdk-v2/bin/python"
+          "$sdk_v2" -m pip install anthropic==2.22.0
+          "$sdk_v2" scripts/check_anthropic_sdk.py
+          npm install --prefix "$RUNNER_TEMP/wb2a-ts" --ignore-scripts --no-audit --no-fund \
+            anthropic-old@npm:@anthropic-ai/sdk@0.137.0 anthropic-new@npm:@anthropic-ai/sdk@1.22.0
+          WB2A_SDK_PYTHON="$sdk_python" WB2A_RESPONSES_SDK_PYTHON="$sdk_python" \
+            WB2A_SDK_PYTHON_V2="$sdk_v2" WB2A_SDK_NODE_MODULES="$RUNNER_TEMP/wb2a-ts/node_modules" \
+            bash scripts/acceptance.sh
 
   desktop:
     name: Desktop (${{ matrix.platform }})

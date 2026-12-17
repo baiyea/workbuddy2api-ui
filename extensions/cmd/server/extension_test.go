@@ -229,13 +229,24 @@ func TestCoreAnthropicUsesSharedHandlerAndIsolatedCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		key  string
-		code int
-	}{{"public-api", 200}, {strings.Repeat("b", 32), 401}, {"", 401}} {
+		key, bearer string
+		code        int
+	}{
+		{"public-api", "", 200},
+		{"", "public-api", 200},
+		{"public-api", strings.Repeat("b", 32), 401},
+		{"", strings.Repeat("b", 32), 401},
+		{strings.Repeat("b", 32), "", 401},
+		{"", "", 401},
+	} {
 		r := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(body))
-		r.Header.Set("x-api-key", tc.key)
+		if tc.key != "" {
+			r.Header.Set("x-api-key", tc.key)
+		}
+		if tc.bearer != "" {
+			r.Header.Set("Authorization", "Bearer "+tc.bearer)
+		}
 		r.Header.Set("anthropic-version", "2023-06-01")
-		r.Header.Set("Authorization", "Bearer "+strings.Repeat("b", 32))
 		r.Header.Set("X-Console-Owner", strings.Repeat("o", 32))
 		r.Header.Set("X-Bridge-Key", strings.Repeat("b", 32))
 		r.Header.Set("X-Console-Conversation", "forged")
@@ -248,14 +259,16 @@ func TestCoreAnthropicUsesSharedHandlerAndIsolatedCredentials(t *testing.T) {
 			t.Fatalf("not adapted: %s", w.Body)
 		}
 	}
-	if calls != 1 {
+	if calls != 2 {
 		t.Fatalf("handler calls=%d", calls)
 	}
 	for _, path := range []string{"/v1/messages", "/internal/v1/messages"} {
 		r := httptest.NewRequest("POST", path, strings.NewReader(strings.Repeat(" ", (1<<20)+1)))
 		r.Header.Set("x-api-key", "public-api")
 		r.Header.Set("anthropic-version", "2023-06-01")
-		r.Header.Set("Authorization", "Bearer "+strings.Repeat("b", 32))
+		if path == "/internal/v1/messages" {
+			r.Header.Set("Authorization", "Bearer "+strings.Repeat("b", 32))
+		}
 		r.Header.Set("X-Console-Owner", strings.Repeat("o", 32))
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
