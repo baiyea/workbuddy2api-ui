@@ -1,0 +1,51 @@
+diff --git a/internal/server/handler.go b/internal/server/handler.go
+--- a/internal/server/handler.go
++++ b/internal/server/handler.go
+@@ -477,7 +477,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
+ 		}
+ 
+ 		// token 临近过期 → 先 refresh（失败冷却换号）
+-		if snap := acct.Snapshot(); snap.NeedsRefresh(h.cfg.RefreshSkew) {
++		snap := acct.Snapshot()
++		preRefresh := snap.NeedsRefresh(h.cfg.RefreshSkew)
++		if preRefresh {
+ 			if err := h.cfg.Pool.RefreshAccount(acct, snap, h.cfg.Upstream.RefreshToken); err != nil {
+ 				lastErr = err
+ 				if errors.Is(err, auth.ErrRefreshSave) {
+@@ -506,7 +508,12 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
+ 		}
+ 		// 传 r.Context()：客户端断连/请求取消立即中断在途上游调用并释放租约，
+ 		// 不再让"幽灵请求"占满账号在途名额直到 IdleTimeout。
+-		rc, status, respBody, terr := h.cfg.Upstream.ChatStreamContext(r.Context(), acct, body, clientIP, chatMeta)
++		rc, status, respBody, terr := h.chatWithRecovery(r.Context(), acct, body, clientIP, chatMeta, !preRefresh)
++		if errors.Is(terr, auth.ErrRefreshSave) {
++			st.status = http.StatusInternalServerError
++			writeOpenAIError(w, st.status, "credential_save_failed", auth.ErrRefreshSave.Error())
++			return
++		}
+ 		if terr != nil {
+ 			// 网络层抖动：只换号，不喂熔断计数（传输层错误对连续失败连坐熔断过于严苛）。
+ 			// 上游 client 已打 transport error 日志。
+@@ -609,6 +616,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
+ 	status := http.StatusServiceUnavailable
+ 	code := "no_healthy_account"
+ 	msg := "all accounts are temporarily unavailable, please retry later"
++	if errors.Is(lastErr, errReauthorize) {
++		status, code, msg = http.StatusBadGateway, "upstream_reauth_required", errReauthorize.Error()
++	}
+ 	var ue *upstream.Error
+ 	if errors.As(lastErr, &ue) {
+ 		switch ue.Kind {
+diff --git a/internal/upstream/client.go b/internal/upstream/client.go
+--- a/internal/upstream/client.go
++++ b/internal/upstream/client.go
+@@ -667,6 +667,9 @@ func doJSONWith(client *http.Client, req *http.Request) (json.RawMessage, error)
+ 	}
+ 	if env.Code != 0 {
+ 		kind := Classify(resp.StatusCode, env.Msg)
++		if env.Code == 12153 {
++			kind = ErrSessionDead
++		}
+ 		if kind == ErrNone {
+ 			kind = ErrClient
+ 		}

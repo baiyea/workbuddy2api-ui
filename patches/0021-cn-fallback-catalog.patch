@@ -1,0 +1,106 @@
+diff --git a/internal/server/handler.go b/internal/server/handler.go
+--- a/internal/server/handler.go
++++ b/internal/server/handler.go
+@@ -174,23 +174,6 @@
+ 	}
+ }
+ 
+-// 静态 CN 模型表（api-reference §5，**动态拉取失败才用的兜底**，见 modelList）：
+-// 动态接口成功时以动态结果优先（含真实 context_length/max_output_tokens）；
+-// 本表全用 context_length=131072 只是兜底形态，不得理解为权威值。
+-// 触底前提：fetchDynamicModels 返回空（拉取失败 / 负缓存 / 池中无健康 CN 号）。
+-var staticModels = []map[string]any{
+-	{"id": "glm-5.2", "object": "model", "created": 1753600000, "owned_by": "workbuddy", "context_length": 131072},
+-	{"id": "glm-5.1", "object": "model", "created": 1753600000, "owned_by": "workbuddy", "context_length": 131072},
+-	{"id": "glm-5v-turbo", "object": "model", "created": 1753600000, "owned_by": "workbuddy", "context_length": 131072},
+-	{"id": "kimi-k2.7", "object": "model", "created": 1753600000, "owned_by": "workbuddy", "context_length": 131072},
+-	{"id": "minimax-m3", "object": "model", "created": 1753600000, "owned_by": "workbuddy", "context_length": 131072},
+-	{"id": "hy3", "object": "model", "created": 1753600000, "owned_by": "workbuddy", "context_length": 131072},
+-	{"id": "hy3-preview", "object": "model", "created": 1753600000, "owned_by": "workbuddy", "context_length": 131072},
+-	{"id": "hy3-preview-agent", "object": "model", "created": 1753600000, "owned_by": "workbuddy", "context_length": 131072},
+-	{"id": "deepseek-v4-pro", "object": "model", "created": 1753600000, "owned_by": "workbuddy", "context_length": 131072},
+-	{"id": "deepseek-v4-flash", "object": "model", "created": 1753600000, "owned_by": "workbuddy", "context_length": 131072},
+-}
+-
+ // dynamicModelsCache 动态模型缓存。
+ var dynamicModelsCache struct {
+ 	sync.RWMutex
+@@ -223,50 +206,34 @@
+ // 动态失败回退静态表；global.enabled=false（显式逃生门）时只列 CN（global 名单不出现）。
+ func (h *Handler) modelList() []map[string]any {
+ 	out := make([]map[string]any, 0, len(staticModels)+len(globalModels))
+-	if infos := h.fetchDynamicModels(); len(infos) > 0 {
+-		for _, mi := range infos {
+-			entry := map[string]any{
+-				"id":                "cn:" + mi.ID,
+-				"object":            "model",
+-				"created":           1753600000,
+-				"owned_by":          "workbuddy",
+-				"context_length":    mi.ContextWindow,
+-				"max_output_tokens": mi.MaxTokens,
+-			}
+-			if mi.ContextWindow == 0 {
+-				entry["context_length"] = 131072 // 兜底
+-			}
+-			if mi.SupportsImages {
+-				entry["supports_images"] = true // 多模态能力透出
+-			}
+-			// P0：effort 能力透出——远端 supportedEfforts 权威，缺失落到 CN 静态兜底表
+-			// （issue #84 客户端可发现档位，不再盲传）。无档位→省略字段（非空数组）。
+-			if efforts, def := upstream.EffortListing("cn", mi.ID, mi.Efforts, mi.DefaultEffort); efforts != nil {
+-				entry["reasoning_supported_efforts"] = efforts
+-				if def != "" {
+-					entry["reasoning_default_effort"] = def
+-				}
+-			}
+-			out = append(out, entry)
+-		}
+-	} else {
+-		for _, m := range staticModels {
+-			e := make(map[string]any, len(m)+1)
+-			for k, v := range m {
+-				e[k] = v
+-			}
+-			if id, ok := m["id"].(string); ok {
+-				e["id"] = "cn:" + id
+-				// P0：静态兜底分支同样按 CN 静态档位表透出 effort 能力（远端不可用时的可发现性）。
+-				if efforts, def := upstream.EffortListing("cn", id, nil, ""); efforts != nil {
+-					e["reasoning_supported_efforts"] = efforts
+-					if def != "" {
+-						e["reasoning_default_effort"] = def
+-					}
+-				}
+-			}
+-			out = append(out, e)
+-		}
++	infos := h.fetchDynamicModels()
++	if len(infos) == 0 {
++		infos = staticModels
++	}
++	for _, mi := range infos {
++		entry := map[string]any{
++			"id":                "cn:" + mi.ID,
++			"object":            "model",
++			"created":           1753600000,
++			"owned_by":          "workbuddy",
++			"context_length":    mi.ContextWindow,
++			"max_output_tokens": mi.MaxTokens,
++		}
++		if mi.ContextWindow == 0 {
++			entry["context_length"] = 131072 // 兜底
++		}
++		if mi.SupportsImages {
++			entry["supports_images"] = true // 多模态能力透出
++		}
++		// P0：effort 能力透出——远端 supportedEfforts 权威，缺失落到 CN 静态兜底表
++		// （issue #84 客户端可发现档位，不再盲传）。无档位→省略字段（非空数组）。
++		if efforts, def := upstream.EffortListing("cn", mi.ID, mi.Efforts, mi.DefaultEffort); efforts != nil {
++			entry["reasoning_supported_efforts"] = efforts
++			if def != "" {
++				entry["reasoning_default_effort"] = def
++			}
++		}
++		out = append(out, entry)
+ 	}
+ 	// global 模型名单：仅 GlobalEnabled=true 时列出（逃生门）。
+ 	// 名单 = 探测结果 ∪ §7.2 静态（fetchGlobalModels 内合并去重）；无 global 账号时

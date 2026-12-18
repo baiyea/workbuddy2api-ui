@@ -1,0 +1,471 @@
+diff --git a/cmd/login/endpoint_test.go b/cmd/login/endpoint_test.go
+--- a/cmd/login/endpoint_test.go
++++ b/cmd/login/endpoint_test.go
+@@ -6,7 +6,7 @@ import (
+ )
+ 
+ // TestRealmConfig 按 realm 映射上游 base 与 Origin/Referer origin：
+-// global → www.workbuddy.ai（base 与 origin 同域）；cn → copilot.tencent.com + codebuddy.cn。
++// global → www.workbuddy.ai（base 与 origin 同域）；cn → www.codebuddy.cn。
+ // 非法/缺省 realm 回落 cn。这是「端点按 realm 动态切换」的映射层，生产值即此处常量。
+ func TestRealmConfig(t *testing.T) {
+ 	cases := []struct {
+@@ -16,8 +16,8 @@ func TestRealmConfig(t *testing.T) {
+ 		wantOrigin string
+ 	}{
+ 		{name: "global", realm: realmGlobal, wantBase: "https://www.workbuddy.ai", wantOrigin: "https://www.workbuddy.ai"},
+-		{name: "cn", realm: realmCN, wantBase: "https://copilot.tencent.com", wantOrigin: "https://www.codebuddy.cn"},
+-		{name: "非法回落 cn", realm: "foo", wantBase: "https://copilot.tencent.com", wantOrigin: "https://www.codebuddy.cn"},
++		{name: "cn", realm: realmCN, wantBase: "https://www.codebuddy.cn", wantOrigin: "https://www.codebuddy.cn"},
++		{name: "非法回落 cn", realm: "foo", wantBase: "https://www.codebuddy.cn", wantOrigin: "https://www.codebuddy.cn"},
+ 	}
+ 	for _, c := range cases {
+ 		t.Run(c.name, func(t *testing.T) {
+diff --git a/cmd/login/flow_test.go b/cmd/login/flow_test.go
+--- a/cmd/login/flow_test.go
++++ b/cmd/login/flow_test.go
+@@ -58,7 +58,7 @@ func newFakeUpstream(t *testing.T) (*httptest.Server, *fakeUpstream) {
+ 			"code": 0,
+ 			"data": map[string]any{
+ 				"state":   "fake-state",
+-				"authUrl": "https://" + r.Host + "/authorize?state=fake-state",
++				"authUrl": "https://www.codebuddy.cn/authorize?state=fake-state",
+ 			},
+ 		})
+ 	})
+diff --git a/cmd/login/main.go b/cmd/login/main.go
+--- a/cmd/login/main.go
++++ b/cmd/login/main.go
+@@ -2,15 +2,15 @@
+ //
+ // 两个子命令，由 login.sh 顺序驱动：
+ //
+-//	login [--realm=cn|global] url   → POST /v2/plugin/auth/state?platform=CLI 拿 state+authUrl，
++//	login [--realm=cn|global] url   → POST /v2/plugin/auth/state?platform=workbuddy（国际版 CLI） 拿 state+authUrl，
+ //	                                  state 落 /tmp/wb2api-login-state.json，stdout 打印授权 URL
+ //	login [--realm=cn|global] poll  → 读 state，GET /v2/plugin/auth/token?state= 一次，
+-//	                                  成功再 GET /v2/plugin/login/account?state= 拿 uid/nickname，
++//	                                  成功再 获取对应地区的账号资料，
+ //	                                  stdout 打印完整 token+account JSON（含 realm 键）
+ //
+ // --realm 默认 cn。按 realm 切换上游端点与 Origin/Referer：
+ //
+-//	cn     → https://copilot.tencent.com（Origin: https://www.codebuddy.cn）
++//	cn     → https://www.codebuddy.cn（Origin: https://www.codebuddy.cn）
+ //	global → https://www.workbuddy.ai（Origin: https://www.workbuddy.ai）
+ //
+ // state 落盘带 realm，poll 读回校验与命令行 --realm 一致（防混域）。
+@@ -33,10 +33,10 @@ import (
+ 	"workbuddy2api/internal/oauth"
+ )
+ 
+-// 上游常量：CN → copilot.tencent.com（Origin 为 codebuddy.cn）；global → www.workbuddy.ai
++// 上游常量：CN → www.codebuddy.cn（Origin 为 codebuddy.cn）；global → www.workbuddy.ai
+ // （base 与 Origin/Referer 同域）。端点 URL 由 realmConfig 按 realm 动态拼出，不再硬编码。
+ const (
+-	upstreamBaseCN      = "https://copilot.tencent.com"
++	upstreamBaseCN      = "https://www.codebuddy.cn"
+ 	upstreamBaseGlobal  = "https://www.workbuddy.ai"
+ 	clientUA            = "CLI/2.63.2 CodeBuddy/2.63.2"
+ 	originRefererCN     = "https://www.codebuddy.cn"
+@@ -52,7 +52,7 @@ var stateFile = filepath.Join(os.TempDir(), "wb2api-login-state.json")
+ var exitFunc = os.Exit
+ 
+ // realmConfig 按 realm 返回上游 base 与 Origin/Referer origin：global →
+-// (www.workbuddy.ai, www.workbuddy.ai)；cn/非法/缺省 → (copilot.tencent.com, codebuddy.cn)。
++// (www.workbuddy.ai, www.workbuddy.ai)；cn/非法/缺省 → (www.codebuddy.cn, codebuddy.cn)。
+ func realmConfig(realm string) (base, origin string) { return oauth.RealmConfig(realm) }
+ 
+ // commonHeaders 按 origin 设置通用请求头（Origin/Referer 随 realm 变化）。
+diff --git a/internal/pool/pool.go b/internal/pool/pool.go
+--- a/internal/pool/pool.go
++++ b/internal/pool/pool.go
+@@ -11,7 +11,8 @@ import (
+ )
+ 
+ type Pool struct {
+-	membership sync.RWMutex // Taken before mu when replacing or removing a live account.
++	membership   sync.RWMutex // Taken before mu when replacing or removing a live account.
++	cnCatalogUID string       // Last successfully installed CN account, guarded by mu.
+ 
+ 	mu      sync.RWMutex
+ 	byUID   map[string]*entry
+diff --git a/internal/server/handler.go b/internal/server/handler.go
+--- a/internal/server/handler.go
++++ b/internal/server/handler.go
+@@ -177,6 +177,8 @@ func countsMapFrom(total, healthy, cooling, disabled, inFlightFull int) map[stri
+ // dynamicModelsCache 动态模型缓存。
+ var dynamicModelsCache struct {
+ 	sync.RWMutex
++	uid      string
++	key      [32]byte
+ 	ids      []upstream.ModelInfo
+ 	fetched  time.Time // 最近一次成功拉取时间
+ 	lastFail time.Time // 最近一次拉取失败时间（负缓存）
+@@ -191,7 +193,7 @@ const (
+ func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
+ 	writeJSON(w, http.StatusOK, map[string]any{
+ 		"object": "list",
+-		"data":   h.modelList(),
++		"data":   h.modelListWithRefresh(r.Context().Value(cnRefreshKey{}) == true),
+ 	})
+ }
+ 
+@@ -205,8 +207,12 @@ var globalModels = upstream.GlobalModelNames
+ // CN 模型输出统一加 "cn:" 前缀（gateway 路由协议，与 resolveModel 对称）。
+ // 动态失败回退静态表；global.enabled=false（显式逃生门）时只列 CN（global 名单不出现）。
+ func (h *Handler) modelList() []map[string]any {
++	return h.modelListWithRefresh(false)
++}
++
++func (h *Handler) modelListWithRefresh(refresh bool) []map[string]any {
+ 	out := make([]map[string]any, 0, len(staticModels)+len(globalModels))
+-	infos := h.fetchDynamicModels()
++	infos := h.fetchDynamicModels(refresh)
+ 	if len(infos) == 0 {
+ 		infos = staticModels
+ 	}
+@@ -299,45 +305,6 @@ func rewriteModel(body []byte, bare string) []byte {
+ 	return out
+ }
+ 
+-// fetchDynamicModels 从池中任一健康账号拉模型列表（含 contextWindow/maxTokens），缓存 1h。
+-// 拉取失败记录时间戳进入 5min 负缓存，冷却期内直接用静态表，避免反复打上游。
+-// 只从 CN realm 账号拉取（PickExcludingForRealm(nil,"","cn")）：全局账号的模型列表
+-// 未必与 CN 一致，动态模型表只服务 CN 前缀（global 用内置静态名单）。
+-func (h *Handler) fetchDynamicModels() []upstream.ModelInfo {
+-	dynamicModelsCache.RLock()
+-	if len(dynamicModelsCache.ids) > 0 && time.Since(dynamicModelsCache.fetched) < dynamicModelsTTL {
+-		out := dynamicModelsCache.ids
+-		dynamicModelsCache.RUnlock()
+-		return out
+-	}
+-	// 失败负缓存：冷却期内不再请求上游。
+-	if !dynamicModelsCache.lastFail.IsZero() && time.Since(dynamicModelsCache.lastFail) < modelsFetchFailCooldown {
+-		dynamicModelsCache.RUnlock()
+-		return nil
+-	}
+-	dynamicModelsCache.RUnlock()
+-
+-	acct := h.cfg.Pool.PickExcludingForRealm(nil, "", "cn")
+-	if acct == nil {
+-		return nil
+-	}
+-	infos, err := h.cfg.Upstream.FetchModels(acct)
+-	if err != nil || len(infos) == 0 {
+-		// 拉取失败惩罚该账号，避免下次 Pick 又选中同一个反复失败；lastFail 保持全局负缓存。
+-		h.cfg.Pool.WithCurrent(acct, func() { h.cfg.Pool.NoteError(acct.UID) })
+-		dynamicModelsCache.Lock()
+-		dynamicModelsCache.lastFail = time.Now()
+-		dynamicModelsCache.Unlock()
+-		return nil
+-	}
+-	dynamicModelsCache.Lock()
+-	dynamicModelsCache.ids = infos
+-	dynamicModelsCache.fetched = time.Now()
+-	dynamicModelsCache.lastFail = time.Time{} // 成功则清空负缓存
+-	dynamicModelsCache.Unlock()
+-	return infos
+-}
+-
+ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
+ 	// 请求体上限：LimitReader 读 limit+1 以探测"超限"（读到 limit+1 字节即已超），
+ 	// 超限直接 413，不把截断的半截 JSON 喂给上游（issue #41：截断 body 让上游
+diff --git a/internal/server/handler_test.go b/internal/server/handler_test.go
+--- a/internal/server/handler_test.go
++++ b/internal/server/handler_test.go
+@@ -1111,7 +1111,7 @@ func TestModelsDynamicFallsBackToStatic(t *testing.T) {
+ 	}
+ }
+ 
+-func TestModelsFetchFailurePenalizesAccount(t *testing.T) {
++func TestModelsFetchFailureDoesNotPenalizeChat(t *testing.T) {
+ 	// 清缓存
+ 	dynamicModelsCache.Lock()
+ 	dynamicModelsCache.ids = nil
+@@ -1120,7 +1120,7 @@ func TestModelsFetchFailurePenalizesAccount(t *testing.T) {
+ 	dynamicModelsCache.Unlock()
+ 
+ 	p := testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at1", ExpiresAt: 9999999999})
+-	p.SetBreaker(1, time.Hour, time.Hour) // 熔断阈值 1：一次 fetch 失败即熔断
++	p.SetBreaker(1, time.Hour, time.Hour) // 熔断阈值 1：目录失败不能熔断对话
+ 	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
+ 		return 500, `boom`, false
+ 	})
+@@ -1131,8 +1131,8 @@ func TestModelsFetchFailurePenalizesAccount(t *testing.T) {
+ 		t.Fatalf("code=%d (static fallback)", rec.Code)
+ 	}
+ 	st, _ := p.Status("u1")
+-	if !st.Cooling {
+-		t.Fatalf("fetch failure should trip breaker with threshold=1: %+v", st)
++	if st.Cooling {
++		t.Fatalf("fetch failure should not trip breaker with threshold=1: %+v", st)
+ 	}
+ }
+ 
+@@ -1161,8 +1161,8 @@ func TestModelsNegativeCacheOnFetchFailure(t *testing.T) {
+ 			t.Fatalf("req %d: code=%d body=%s", i, rec.Code, rec.Body)
+ 		}
+ 	}
+-	if calls != 1 {
+-		t.Errorf("want 1 fetch, got %d", calls)
++	if calls != 2 {
++		t.Errorf("want 2 endpoint calls, got %d", calls)
+ 	}
+ 
+ 	// 冷却期结束（把失败时间戳拨回 10 分钟前）→ 应重新 fetch。
+@@ -1174,8 +1174,8 @@ func TestModelsNegativeCacheOnFetchFailure(t *testing.T) {
+ 	if rec.Code != 200 {
+ 		t.Fatalf("after cooldown: code=%d", rec.Code)
+ 	}
+-	if calls != 2 {
+-		t.Errorf("want 2 fetch after cooldown, got %d", calls)
++	if calls != 4 {
++		t.Errorf("want 4 endpoint calls after cooldown, got %d", calls)
+ 	}
+ }
+ 
+diff --git a/internal/upstream/client.go b/internal/upstream/client.go
+--- a/internal/upstream/client.go
++++ b/internal/upstream/client.go
+@@ -839,25 +839,7 @@ type ModelInfo struct {
+ 	SupportsImages bool     // 顶层 supportsImages（多模态能力，透出到 /v1/models）
+ }
+ 
+-// 模型目录端点路径常量（按 realm 切）：
+-// CN 现状 /console/enterprises/personal/models 逐字保留（零回归）；
+-// global 走 /v2/enterprises/personal/models（PR #20 实测 /console 500、/v2 200 含
+-// credits 倍率的完整模型表）。modelsPath 按 globalOn 分发。
+-const (
+-	cnModelsPath     = "/console/enterprises/personal/models"
+-	globalModelsPath = "/v2/enterprises/personal/models"
+-)
+-
+-// modelsPath 按 realm 返回动态模型目录端点路径（不含 base）。
+-// CN → /console/enterprises/personal/models（现状，零回归）；
+-// global → /v2/enterprises/personal/models（国际版实测可用路径，见 global_models.go
+-// probe 家族）：governed by globalOn（config global.enabled + 账号 realm 双闸）。
+-func (c *Client) modelsPath(a *auth.Auth) string {
+-	if c.globalOn(a) {
+-		return globalModelsPath
+-	}
+-	return cnModelsPath
+-}
++const globalModelsPath = "/v2/enterprises/personal/models"
+ 
+ // nonChatModel 判定是否非对话模型（应从模型列表过滤掉）。
+ // 来源：harness buddy.ts:547-555。三类规则：
+@@ -886,34 +868,56 @@ func nonChatModel(id string, maxOutputTokens int64, tags []string) bool {
+ // 字段名与上游实际返回对齐：maxInputTokens（非 contextWindow）、maxOutputTokens（非 maxTokens）。
+ func (c *Client) FetchModels(a *auth.Auth) ([]ModelInfo, error) {
+ 	a = a.Snapshot()
+-	url := c.chatBase(a) + c.modelsPath(a)
+-	req, err := http.NewRequest(http.MethodGet, url, nil)
++	if !c.globalOn(a) {
++		return c.fetchCNModels(a)
++	}
++	return c.fetchModelsAt(a, globalModelsPath, false)
++}
++
++func (c *Client) fetchModelsAt(a *auth.Auth, path string, cn bool) ([]ModelInfo, error) {
++	req, err := http.NewRequest(http.MethodGet, c.chatBase(a)+path, nil)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	c.CommonHeaders(req, a) // 复用共享请求头（Origin/Referer/UA/Accept/Content-Type）
++	client := c.HTTP
++	if cn {
++		c.cnCatalogHeaders(req, a)
++		local := *client
++		local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
++		ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
++		defer cancel()
++		req = req.WithContext(ctx)
++		client = &local
++	} else {
++		c.CommonHeaders(req, a)
++	}
+ 	req.Header.Set("Authorization", "Bearer "+a.AccessToken)
+-	resp, err := c.HTTP.Do(req)
++	resp, err := client.Do(req)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 	defer resp.Body.Close()
+-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+ 	if resp.StatusCode != http.StatusOK {
+-		return nil, fmt.Errorf("models api status %d: %s", resp.StatusCode, truncate(string(raw), 120))
++		return nil, fmt.Errorf("models api status %d", resp.StatusCode)
++	}
++	const maxCatalog = 4 << 20
++	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxCatalog+1))
++	if err != nil || len(raw) > maxCatalog {
++		return nil, errors.New("invalid models response size")
+ 	}
+ 	var env struct {
+-		Code int `json:"code"`
++		Code *int `json:"code"`
+ 		Data struct {
+ 			Models []struct {
+-				ID              string   `json:"id"`
+-				Name            string   `json:"name"`
+-				MaxInputTokens  int64    `json:"maxInputTokens"`
+-				MaxOutputTokens int64    `json:"maxOutputTokens"`
+-				Disabled        bool     `json:"disabled"`
+-				SupportsImages  bool     `json:"supportsImages"`
+-				Tags            []string `json:"tags"`
+-				Reasoning       struct {
++				ID                 string   `json:"id"`
++				Name               string   `json:"name"`
++				MaxInputTokens     int64    `json:"maxInputTokens"`
++				MaxOutputTokens    int64    `json:"maxOutputTokens"`
++				Disabled           bool     `json:"disabled"`
++				SupportsImages     bool     `json:"supportsImages"`
++				DisabledMultimodal bool     `json:"disabledMultimodal"`
++				Tags               []string `json:"tags"`
++				Reasoning          struct {
+ 					Effort           string   `json:"effort"`
+ 					DefaultEffort    string   `json:"defaultEffort"`
+ 					SupportedEfforts []string `json:"supportedEfforts"`
+@@ -928,8 +932,8 @@ func (c *Client) FetchModels(a *auth.Auth) ([]ModelInfo, error) {
+ 	if err := json.Unmarshal(raw, &env); err != nil {
+ 		return nil, fmt.Errorf("models parse: %w", err)
+ 	}
+-	if env.Code != 0 {
+-		return nil, fmt.Errorf("models api code=%d", env.Code)
++	if env.Code == nil || *env.Code != 0 {
++		return nil, errors.New("models api did not return success")
+ 	}
+ 	var cliIDs []string
+ 	for _, ag := range env.Data.Agents {
+@@ -938,6 +942,11 @@ func (c *Client) FetchModels(a *auth.Auth) ([]ModelInfo, error) {
+ 			break
+ 		}
+ 	}
++	if cn && len(cliIDs) == 0 {
++		for _, m := range env.Data.Models {
++			cliIDs = append(cliIDs, m.ID)
++		}
++	}
+ 	if len(cliIDs) == 0 {
+ 		return nil, fmt.Errorf("no cli agent models found")
+ 	}
+@@ -963,12 +972,18 @@ func (c *Client) FetchModels(a *auth.Auth) ([]ModelInfo, error) {
+ 			ID: m.ID, Name: m.Name,
+ 			MaxInputTokens: m.MaxInputTokens, MaxOutputTokens: m.MaxOutputTokens,
+ 			Disabled: m.Disabled, Efforts: m.Reasoning.SupportedEfforts,
+-			DefaultEffort: m.Reasoning.DefaultEffort, SupportsImages: m.SupportsImages,
++			DefaultEffort: m.Reasoning.DefaultEffort, SupportsImages: m.SupportsImages && !(cn && m.DisabledMultimodal),
+ 		}
+ 	}
+ 	out := make([]ModelInfo, 0, len(cliIDs))
+ 	for _, id := range cliIDs {
+ 		m, ok := dynMap[id]
++		if cn {
++			delete(dynMap, id) // retain the first occurrence in CLI order
++			if strings.TrimSpace(id) == "" || id == "auto" || id == "default-model" {
++				continue
++			}
++		}
+ 		if !ok || m.Disabled {
+ 			continue
+ 		}
+diff --git a/internal/upstream/client_test.go b/internal/upstream/client_test.go
+--- a/internal/upstream/client_test.go
++++ b/internal/upstream/client_test.go
+@@ -277,7 +277,7 @@ func TestFetchModelsEffortsDriveBodyDowngrade(t *testing.T) {
+ 	var outbound []byte
+ 	c := testClient(func(r *http.Request) (*http.Response, error) {
+ 		switch {
+-		case strings.HasSuffix(r.URL.Path, "/console/enterprises/personal/models"):
++		case strings.HasSuffix(r.URL.Path, "/v3/config"):
+ 			return jsonResp(200, `{"code":0,"data":{"models":[
+ 				{"id":"glm-5.2","name":"GLM-5.2","maxInputTokens":131072,"maxOutputTokens":8192,"reasoning":{"effort":"high","supportedEfforts":["low","high"]}}
+ 			],"agents":[{"name":"cli","models":["glm-5.2"]}]}}`), nil
+diff --git a/internal/upstream/headers.go b/internal/upstream/headers.go
+--- a/internal/upstream/headers.go
++++ b/internal/upstream/headers.go
+@@ -397,6 +397,9 @@ func (c *Client) RefreshHeaders(req *http.Request, a *auth.Auth) {
+ 	if a.EnterpriseID != "" {
+ 		req.Header.Set("X-Enterprise-Id", a.EnterpriseID)
+ 	}
+-	// X-Auth-Refresh-Source 对齐官方客户端 refresh 渠道标识 "plugin"（D3）。
+-	req.Header.Set("X-Auth-Refresh-Source", "plugin")
++	source := "plugin"
++	if auth.ResolveRealm(a.RealmStored(), a.Domain) == "cn" {
++		source = "workbuddy"
++	}
++	req.Header.Set("X-Auth-Refresh-Source", source)
+ }
+diff --git a/internal/upstream/headers_p0_test.go b/internal/upstream/headers_p0_test.go
+--- a/internal/upstream/headers_p0_test.go
++++ b/internal/upstream/headers_p0_test.go
+@@ -35,16 +35,15 @@ func TestCommonHeadersCodeBuddyRequest(t *testing.T) {
+ 	}
+ }
+ 
+-// TestRefreshHeadersAuthRefreshSource refresh 出站 X-Auth-Refresh-Source 对齐
+-// 官方客户端 refresh 渠道标识为 "plugin"（D3，原值 "workbuddy" 与官方不一致）。
++// 国内 WorkBuddy 登录与续期使用相同渠道，包含未显式标注地区的国内账号。
+ func TestRefreshHeadersAuthRefreshSource(t *testing.T) {
+ 	a := &auth.Auth{AccessToken: "at", UID: "u1", RefreshToken: "rt"}
+ 	req := mustRequest(t)
+ 	c := &Client{}
+ 	c.RefreshHeaders(req, a)
+ 
+-	if got := req.Header.Get("X-Auth-Refresh-Source"); got != "plugin" {
+-		t.Errorf("X-Auth-Refresh-Source = %q want %q", got, "plugin")
++	if got := req.Header.Get("X-Auth-Refresh-Source"); got != "workbuddy" {
++		t.Errorf("X-Auth-Refresh-Source = %q want %q", got, "workbuddy")
+ 	}
+ }
+ 
+diff --git a/internal/upstream/models_path_test.go b/internal/upstream/models_path_test.go
+--- a/internal/upstream/models_path_test.go
++++ b/internal/upstream/models_path_test.go
+@@ -31,7 +31,7 @@ func modelsBodyCLI(ids ...string) string {
+ 	return sb.String()
+ }
+ 
+-func TestModelsPathCNUnchanged(t *testing.T) {
++func TestModelsPathCNConfig(t *testing.T) {
+ 	auth.SetGlobalEnabled(true)
+ 	t.Cleanup(func() { auth.SetGlobalEnabled(true) })
+ 
+@@ -45,9 +45,9 @@ func TestModelsPathCNUnchanged(t *testing.T) {
+ 	if _, err := c.FetchModels(cn); err != nil {
+ 		t.Fatalf("cn fetch models: %v", err)
+ 	}
+-	// CN 零回归：仍走 /console/enterprises/personal/models（现状逐字）。
+-	if gotPath != "/console/enterprises/personal/models" {
+-		t.Errorf("cn FetchModels path=%q want /console/enterprises/personal/models", gotPath)
++	// CN 首选 WorkBuddy 配置目录。
++	if gotPath != "/v3/config" {
++		t.Errorf("cn FetchModels path=%q want /v3/config", gotPath)
+ 	}
+ }
+ 
+diff --git a/internal/upstream/realm_test.go b/internal/upstream/realm_test.go
+--- a/internal/upstream/realm_test.go
++++ b/internal/upstream/realm_test.go
+@@ -252,7 +252,7 @@ func TestEffortsKeyedByRealm(t *testing.T) {
+ 	var globalBody, cnBody []byte
+ 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+ 		switch {
+-		case strings.HasSuffix(r.URL.Path, "/console/enterprises/personal/models"):
++		case strings.HasSuffix(r.URL.Path, "/v3/config"):
+ 			// CN 探测（FetchModels 走 chatBase(cn)）= CN base + 该路径。
+ 			w.Header().Set("Content-Type", "application/json")
+ 			w.WriteHeader(200)
+diff --git a/internal/upstream/useragent_test.go b/internal/upstream/useragent_test.go
+--- a/internal/upstream/useragent_test.go
++++ b/internal/upstream/useragent_test.go
+@@ -132,7 +132,7 @@ func TestFetchModelsUsesConfiguredUA(t *testing.T) {
+ 	a := &auth.Auth{AccessToken: "at", UID: "u1"}
+ 	c := &Client{
+ 		HTTP: &http.Client{Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+-			if !strings.HasSuffix(r.URL.Path, "/console/enterprises/personal/models") {
++			if !strings.HasSuffix(r.URL.Path, "/v3/config") {
+ 				t.Errorf("path=%s", r.URL.Path)
+ 			}
+ 			if got := r.Header.Get("User-Agent"); got != "FetchAgent/2" {

@@ -1,0 +1,58 @@
+diff --git a/internal/server/handler.go b/internal/server/handler.go
+--- a/internal/server/handler.go
++++ b/internal/server/handler.go
+@@ -612,6 +612,11 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
+ 	var ue *upstream.Error
+ 	if errors.As(lastErr, &ue) {
+ 		switch ue.Kind {
++		case upstream.ErrGatewayAuth:
++			// 401 在本地表示客户端认证失败，不能用它表示上游网关拒绝。
++			status = http.StatusBadGateway
++			code = "upstream_auth_rejected"
++			msg = "WorkBuddy 上游网关拒绝了本次认证，请检查账号授权后重试。"
+ 		case upstream.ErrSoftRate:
+ 			status = http.StatusTooManyRequests
+ 			code = "rate_limit_exceeded"
+diff --git a/internal/upstream/client.go b/internal/upstream/client.go
+--- a/internal/upstream/client.go
++++ b/internal/upstream/client.go
+@@ -34,6 +34,7 @@ const (
+ 	ErrBadParams                     // 请求体解析失败（400 + Unmarshal chat params failed / 11101）→ 不罚账号，仍轮转
+ 	ErrAccountFault                  // 账号级授权/配额故障（11140 request illegal / 14017 trial not activated）→ 冷却轮换，不无限重试
+ 	ErrClient                        // 其他 4xx / 业务错误
++	ErrGatewayAuth                   // 网关拒绝认证，不能据此断言登录会话已被撤销
+ )
+ 
+ func (k ErrKind) String() string {
+@@ -56,6 +57,8 @@ func (k ErrKind) String() string {
+ 		return "account_fault"
+ 	case ErrClient:
+ 		return "client"
++	case ErrGatewayAuth:
++		return "gateway_auth"
+ 	default:
+ 		return "none"
+ 	}
+@@ -350,6 +353,11 @@ func Classify(status int, body string) ErrKind {
+ 		if badParamsRule.hit(body, lower) {
+ 			return ErrBadParams
+ 		}
++		if (status == http.StatusUnauthorized || status == http.StatusForbidden) &&
++			strings.HasPrefix(strings.TrimSpace(lower), "<") &&
++			(strings.Contains(lower, "openresty") || strings.Contains(lower, "apisix") || strings.Contains(lower, "authorization required")) {
++			return ErrGatewayAuth
++		}
+ 		return ErrClient
+ 	}
+ 	// HTTP 200 但业务 code 非 0 且含余额关键词的情况已被上面 hardRule 捕获。
+@@ -802,6 +810,10 @@ func (c *Client) ChatStreamContext(ctx context.Context, a *auth.Auth, body []byt
+ 			resp.Body.Close()
+ 			cancel()
+ 			kind := Classify(resp.StatusCode, string(raw))
++			if kind == ErrGatewayAuth {
++				log.Printf("WARN: [upstream] chat_stream: upstream %d %s", resp.StatusCode, kind)
++				return nil, resp.StatusCode, raw, nil
++			}
+ 			log.Printf("WARN: [upstream] chat_stream uid=%s: upstream %d %s body=%s",
+ 				logfmt.UID8(a.UID), resp.StatusCode, kind, truncate(string(raw), 200))
+ 			// global 首次路径 404/405 → 换 fallback 路径重试；其余状态码直接返回。

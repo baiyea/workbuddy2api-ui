@@ -1,0 +1,88 @@
+diff --git a/internal/upstream/client.go b/internal/upstream/client.go
+--- a/internal/upstream/client.go
++++ b/internal/upstream/client.go
+@@ -1099,7 +1099,7 @@
+ }
+ 
+ func (c *Client) UserResourceContext(ctx context.Context, a *auth.Auth) (remain int64, err error) {
+-	remain, _, err = c.userResourceDetailed(ctx, a, 0)
++	remain, _, err = c.userResourceDetailed(ctx, a, 0, false)
+ 	return remain, err
+ }
+ 
+@@ -1125,10 +1125,16 @@
+ // PackageEndTime 解析失败/缺失的套餐保守归入 Stable（不误标为快过期而插队）。
+ // 单套餐取数口径（Cycle* 优先）与 UserResource 完全一致，保证向后兼容。
+ func (c *Client) UserResourceDetailed(a *auth.Auth, soon time.Duration) (remain int64, buckets CreditBuckets, err error) {
+-	return c.userResourceDetailed(context.Background(), a, soon)
+-}
+-
+-func (c *Client) userResourceDetailed(ctx context.Context, a *auth.Auth, soon time.Duration) (remain int64, buckets CreditBuckets, err error) {
++	return c.userResourceDetailed(context.Background(), a, soon, false)
++}
++
++// QueryBalanceContext requires an explicit amount before replacing a saved balance.
++func (c *Client) QueryBalanceContext(ctx context.Context, a *auth.Auth) (int64, error) {
++	remain, _, err := c.userResourceDetailed(ctx, a, 0, true)
++	return remain, err
++}
++
++func (c *Client) userResourceDetailed(ctx context.Context, a *auth.Auth, soon time.Duration, requireBalance bool) (remain int64, buckets CreditBuckets, err error) {
+ 	now := time.Now()
+ 	body := map[string]any{
+ 		"PageNumber":               1,
+@@ -1149,10 +1155,10 @@
+ 					PackageName         string `json:"PackageName"`
+ 					PackageEndTime      string `json:"PackageEndTime"` // "2006-01-02 15:04:05"，缺省/空 = 无到期
+ 					CapacitySize        int64  `json:"CapacitySize"`
+-					CapacityRemain      int64  `json:"CapacityRemain"`
++					CapacityRemain      *int64 `json:"CapacityRemain"`
+ 					CapacityUsed        int64  `json:"CapacityUsed"`
+ 					CycleCapacitySize   int64  `json:"CycleCapacitySize"`
+-					CycleCapacityRemain int64  `json:"CycleCapacityRemain"`
++					CycleCapacityRemain *int64 `json:"CycleCapacityRemain"`
+ 					CycleCapacityUsed   int64  `json:"CycleCapacityUsed"`
+ 				} `json:"Accounts"`
+ 			} `json:"Data"`
+@@ -1161,15 +1167,20 @@
+ 	if err := json.Unmarshal(data, &resp); err != nil {
+ 		return 0, CreditBuckets{}, fmt.Errorf("resource parse: %w", err)
+ 	}
++	if requireBalance && len(resp.Response.Data.Accounts) == 0 {
++		return 0, CreditBuckets{}, fmt.Errorf("resource accounts missing")
++	}
+ 	for _, acct := range resp.Response.Data.Accounts {
++		amount := acct.CapacityRemain
++		if acct.CycleCapacitySize > 0 || acct.CycleCapacityUsed > 0 || (acct.CycleCapacityRemain != nil && (acct.CapacityRemain == nil || *acct.CycleCapacityRemain > 0)) {
++			amount = acct.CycleCapacityRemain
++		}
++		if requireBalance && amount == nil {
++			return 0, CreditBuckets{}, fmt.Errorf("resource balance missing")
++		}
+ 		var r int64
+-		switch {
+-		case acct.CycleCapacitySize > 0:
+-			r = acct.CycleCapacityRemain
+-		case acct.CycleCapacityRemain > 0 || acct.CycleCapacityUsed > 0:
+-			r = acct.CycleCapacityRemain
+-		default:
+-			r = acct.CapacityRemain
++		if amount != nil {
++			r = *amount
+ 		}
+ 		if r < 0 {
+ 			r = 0
+diff --git a/internal/upstream/report.go b/internal/upstream/report.go
+--- a/internal/upstream/report.go
++++ b/internal/upstream/report.go
+@@ -43,7 +43,10 @@
+ 		return nil, err
+ 	}
+ 	c.BillingHeaders(req, a)
++	if path == billingMeterPathV2 && !c.globalOn(a) {
++		return doJSONWith(noRedirectHTTP(c.HTTP), req)
++	}
+ 	return c.doJSON(req)
+ }
+ 
+ // chatRequestEvent 客户端 chat_request_send 事件完整形状（与 probe_active.py chat_event 对齐）。

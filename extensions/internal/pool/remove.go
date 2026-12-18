@@ -13,9 +13,15 @@ var ErrAccountMissing = errors.New("账号已不存在，请刷新列表")
 // WithCurrent keeps removal or replacement from racing a UID-based state update.
 // update must only change account state, never pool membership.
 func (p *Pool) WithCurrent(a *auth.Auth, update func()) {
+	p.WithCurrentGrant(a, nil, update)
+}
+
+// Account pointers survive reauthorization. Hold the membership lock across
+// both the grant comparison and the update so a login cannot interleave.
+func (p *Pool) WithCurrentGrant(a, sent *auth.Auth, update func()) {
 	p.membership.RLock()
 	defer p.membership.RUnlock()
-	if p.AuthByUID(a.UID) == a {
+	if p.AuthByUID(a.UID) == a && (sent == nil || a.Snapshot().SameGrant(sent)) {
 		update()
 	}
 }
@@ -81,10 +87,16 @@ func (p *Pool) Remove(dir, uid, realm string) error {
 	if err := os.Remove(a.FilePath); err != nil {
 		return errors.New("无法移除账号凭据，请检查目录权限")
 	}
+	if path := p.CNCatalogPath(uid); realm == "cn" && path != "" {
+		_ = os.Remove(path)
+	}
 	// SaveAtomic uses this same lock and refuses an empty path, including
 	// when a refresh already in flight completes after reauthorization.
 	a.FilePath = ""
 	delete(p.byUID, uid)
+	if p.cnCatalogUID == uid {
+		p.cnCatalogUID = ""
+	}
 	p.dirty.Store(true)
 	return nil
 }

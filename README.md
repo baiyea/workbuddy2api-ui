@@ -8,7 +8,7 @@
 
 **为支持自定义地址的客户端提供 Chat Completions、Responses 与 Anthropic Messages 接口**
 
-**[下载安装](#下载安装) · [快速开始](#快速开始) · [功能特性](#功能特性)**
+**[下载安装](#下载安装) · [快速开始](#快速开始) · [国内模型实测](#国内模型实测) · [功能特性](#功能特性)**
 
 </div>
 
@@ -127,6 +127,8 @@ docker compose exec console printenv WB2A_PUBLIC_ORIGIN
 
 进入“账号管理”，选择国内版 CodeBuddy 或国际版 WorkBuddy，点击“浏览器授权”。在上游页面完成登录、扫码或验证码，授权成功后账号会自动加载。
 
+国内账号登录后只需获取一次模型列表，同一账号重新授权或重启后仍可复用缓存。需要查看积分时，在账号行点击“查余额”。签到请在“自动任务”中启用 WorkBuddy Daily，登录时不会自动签到。
+
 要停止使用某个账号，在“已连接账号”中找到该账号，点击该行最右侧操作列的“移除”，核对昵称、版本和 UID 后确认。窄屏可横向滚动表格查看操作列。网关会删除本地登录凭据，取消该账号尚未完成的授权流程，保留任务历史。已开始的请求或任务可能继续。移除不会注销上游账号或撤销上游授权，之后可通过“浏览器授权”重新添加。
 
 **第三步：试一个回答，再接入应用。**
@@ -164,7 +166,53 @@ curl -N http://127.0.0.1:7863/v1/messages \
 
 Anthropic 新版 SDK 可直接使用 `Authorization: Bearer 你的APIKey` 和 `anthropic-version: 2026-10-21`。上面的旧版请求仍然可用。
 
-[API 接入与兼容范围](docs/api.md#api-调用与范围) · [逐项测试模型能力](docs/api.md#逐项测试模型能力) · [各模型支持情况](docs/superpowers/verification/all-model-capability-table-20261011.md)
+[API 接入与兼容范围](docs/api.md#api-调用与范围) · [逐项测试模型能力](docs/api.md#逐项测试模型能力)
+
+### 国内模型实测
+
+**2026-12-18，一个国内账号当时可见的 21 个模型全部通过短文本对话测试，普通请求 21/21，流式请求 21/21。** 本轮通过 core 的 Chat Completions 接口调用真实上游。42 次请求均返回 HTTP 200 和预期正文 `OK`，所有流式响应均收到 `[DONE]`。
+
+<details>
+<summary>展开查看 21 个模型的完整 ID 和单次请求耗时</summary>
+
+耗时从发出请求算到读完响应，流式耗时包含结束帧。每个模型每种方式只测一次，实际可用模型请以自己账号的 `/v1/models` 为准。
+
+| 模型 ID | 普通请求 | 流式请求 |
+| --- | ---: | ---: |
+| `cn:fast-model` | 2591 ms | 1421 ms |
+| `cn:balanced-model` | 2338 ms | 2358 ms |
+| `cn:deep-model` | 2251 ms | 2160 ms |
+| `cn:hy4std` | 2218 ms | 2482 ms |
+| `cn:hy4flash-free` | 2191 ms | 2122 ms |
+| `cn:hy4flash` | 1219 ms | 1523 ms |
+| `cn:deepseek-v4.1-flash` | 1141 ms | 1101 ms |
+| `cn:minimax-m4` | 3061 ms | 2800 ms |
+| `cn:minimax-m4-highspeed` | 1768 ms | 2077 ms |
+| `cn:glm-5.4` | 2499 ms | 2048 ms |
+| `cn:glm-5.3` | 1968 ms | 1976 ms |
+| `cn:glm-5.3-flash` | 2403 ms | 1864 ms |
+| `cn:glm-5.2` | 1559 ms | 2220 ms |
+| `cn:space-bunny` | 1821 ms | 2142 ms |
+| `cn:minimax-m3.1-flash` | 2428 ms | 2115 ms |
+| `cn:kimi-k3.1-pro` | 2990 ms | 2284 ms |
+| `cn:kimi-k3-1` | 5125 ms | 5091 ms |
+| `cn:kimi-k2.8-preview` | 2454 ms | 2319 ms |
+| `cn:deepseek-v4-pro` | 1825 ms | 1974 ms |
+| `cn:step-5` | 1943 ms | 2050 ms |
+| `cn:mimo-v2.6-pro` | 4393 ms | 3260 ms |
+
+</details>
+
+**同日 Windows 桌面开发版复测**
+
+| 场景 | 结果 |
+| --- | --- |
+| 真实多轮对话 | `cn:glm-5.4` 在 OpenAI 和 Anthropic 模式下各完成两轮流式对话，第二轮均正确复述上轮内容。 |
+| 真实切换模型 | 同一账号从 `cn:fast-model` 立即切换到 `cn:glm-5.4`，两次流式请求均返回 HTTP 200 和完整回复。 |
+| 模拟模型繁忙，真实切换 | 模拟 `cn:fast-model` 返回 `14003` 后，立即用同账号请求真实 `cn:glm-5.4` 并收到完整回复。此时仅 `cn:fast-model` 仍在冷却，剩余 28 秒。修复后的真实请求未自然触发 `14003`。 |
+| 上游排队 | 另一次切换时，真实 `cn:glm-5.4` 返回排队码 `6020`，触发了 10 分钟的账号级冷却。冷却结束后两个模型均恢复对话。 |
+
+本轮未逐一测试工具调用、图片输入和长上下文。可查看 [12 月完整测试记录](docs/superpowers/verification/2026-12-18-cn-models.md) 和 [10 月国内及国际模型能力表](docs/superpowers/verification/all-model-capability-table-20261011.md)。
 
 ### 自动获取积分
 

@@ -160,6 +160,13 @@ func dailyRealm(a *auth.Auth) string {
 	return realm
 }
 
+func refreshFailureDetail(err error) string {
+	if errors.Is(err, auth.ErrRefreshSave) {
+		return "save_failed"
+	}
+	return "refresh_failed"
+}
+
 func (s *Scheduler) ExecuteTask(ctx context.Context, id string) (TaskResult, error) {
 	return s.dailyAccounts(ctx, id, false)
 }
@@ -232,12 +239,9 @@ func (s *Scheduler) dailyAccounts(ctx context.Context, id string, inspect bool) 
 				continue
 			}
 			if !inspect && snap.NeedsRefresh(checkinRefreshSkew) && snap.RefreshToken != "" && s.cfg.Upstream != nil {
-				err := s.cfg.Upstream.RefreshToken(a)
-				if err == nil {
-					err = a.SaveAtomic()
-				}
+				err := s.cfg.Pool.RefreshAccount(a, snap, s.cfg.Upstream.RefreshToken)
 				if err != nil {
-					emit(AccountResult{UID: st.UID, Status: "failed", Detail: "refresh_failed"})
+					emit(AccountResult{UID: st.UID, Status: "failed", Detail: refreshFailureDetail(err)})
 					continue
 				}
 				snap = a.Snapshot()

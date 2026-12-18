@@ -1,0 +1,225 @@
+diff --git a/internal/pool/pool.go b/internal/pool/pool.go
+--- a/internal/pool/pool.go
++++ b/internal/pool/pool.go
+@@ -11,6 +11,7 @@ import (
+ )
+ 
+ type Pool struct {
++	refreshing   map[*auth.Auth]*refreshFlight // Guarded by mu.
+ 	membership   sync.RWMutex // Taken before mu when replacing or removing a live account.
+ 	cnCatalogUID string       // Last successfully installed CN account, guarded by mu.
+ 
+diff --git a/internal/scheduler/gating_test.go b/internal/scheduler/gating_test.go
+--- a/internal/scheduler/gating_test.go
++++ b/internal/scheduler/gating_test.go
+@@ -3,6 +3,7 @@ package scheduler
+ import (
+ 	"net/http"
+ 	"net/http/httptest"
++	"path/filepath"
+ 	"sync/atomic"
+ 	"testing"
+ 
+@@ -212,9 +213,10 @@ func TestRunKeepaliveStillRefreshesGlobal(t *testing.T) {
+ 	p := pool.New("")
+ 	a := &auth.Auth{UID: "g1", AccessToken: "old", RefreshToken: "rt", ExpiresAt: 1,
+ 		Domain: "www.workbuddy.ai"}
++	a.FilePath = filepath.Join(t.TempDir(), "workbuddy-test.json")
+ 	p.Add(a)
+ 
+-	up := &upstream.Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL}
++	up := &upstream.Client{HTTP: srv.Client(), GlobalEnabled: true, ChatBaseGlobal: srv.URL}
+ 	s := New(Config{Pool: p, Upstream: up})
+ 	s.RunKeepaliveNow()
+ 	if f.refreshCalls.Load() != 1 {
+diff --git a/internal/scheduler/scheduler.go b/internal/scheduler/scheduler.go
+--- a/internal/scheduler/scheduler.go
++++ b/internal/scheduler/scheduler.go
+@@ -266,8 +266,8 @@ func (s *Scheduler) CheckinAll() ([]CheckinOutcome, error) {
+ 			continue
+ 		}
+ 		// 停机跨过 token 有效期（关机过夜/容器长期停跑）时先补一次刷新，否则签到必然 401 白跑。
+-		if a.NeedsRefresh(checkinRefreshSkew) {
+-			if err := s.cfg.Upstream.RefreshToken(a); err != nil {
++		if snap := a.Snapshot(); snap.NeedsRefresh(checkinRefreshSkew) {
++			if err := s.cfg.Pool.RefreshAccount(a, snap, s.cfg.Upstream.RefreshToken); err != nil {
+ 				log.Printf("checkin %s refresh: %v", logfmt.UID8(st.UID), err)
+ 				var ue *upstream.Error
+ 				if errors.As(err, &ue) && ue.Kind == upstream.ErrSessionDead {
+@@ -279,18 +279,12 @@ func (s *Scheduler) CheckinAll() ([]CheckinOutcome, error) {
+ 				}
+ 				// 刷新只是"提前补票"：token 若仍有效，继续照常签到（否则刷新接口抖动
+ 				// 会让本可成功的签到被白白跳过）；真正过期才判定失败。
+-				if a.NeedsRefresh(0) {
++				if a.NeedsRefresh(0) || errors.Is(err, auth.ErrRefreshSave) || errors.Is(err, pool.ErrAccountMissing) {
+ 					oc.Status, oc.Detail = CheckinFail, "refresh: "+err.Error()
+ 					failN++
+ 					out = append(out, oc)
+ 					continue
+ 				}
+-			} else {
+-				a.BackfillRealm() // 老 auth 空 realm → 落盘前补标识（幂等：已有不动）
+-				if err := a.SaveAtomic(); err != nil {
+-					// 刷新成功但落盘失败：重启会用旧 token，必须暴露。
+-					log.Printf("checkin %s save: %v", logfmt.UID8(st.UID), err)
+-				}
+ 			}
+ 		}
+ 		// 签到返回错误（含"今天已签到"）也继续查余额：余额恢复即可解冻账号。
+@@ -445,7 +439,7 @@ func (s *Scheduler) RunKeepaliveNow() {
+ 			s.observe(AccountResult{UID: st.UID, Status: "skipped", Detail: "no_credentials"})
+ 			continue
+ 		}
+-		if err := s.cfg.Upstream.RefreshToken(a); err != nil {
++		if err := s.cfg.Pool.RefreshAccount(a, a.Snapshot(), s.cfg.Upstream.RefreshToken); err != nil {
+ 			s.observe(AccountResult{UID: st.UID, Status: "failed", Detail: "refresh_failed"})
+ 			log.Printf("keepalive %s: %v", logfmt.UID8(st.UID), err)
+ 			var ue *upstream.Error
+@@ -459,12 +453,6 @@ func (s *Scheduler) RunKeepaliveNow() {
+ 			continue
+ 		}
+ 		s.cfg.Pool.WithCurrent(a, func() { s.cfg.Pool.ClearSessionDead(st.UID) }) // 刷新成功清误判计数，失败不该累计
+-		a.BackfillRealm()                                                         // 老 auth 空 realm → 落盘前补标识（幂等：已有不动）
+-		if err := a.SaveAtomic(); err != nil {
+-			log.Printf("keepalive %s save: %v", logfmt.UID8(st.UID), err)
+-			s.observe(AccountResult{UID: st.UID, Status: "failed", Detail: "save_failed"})
+-		} else {
+-			s.observe(AccountResult{UID: st.UID, Status: "success", Detail: "token_refreshed"})
+-		}
++		s.observe(AccountResult{UID: st.UID, Status: "success", Detail: "token_refreshed"})
+ 	}
+ }
+diff --git a/internal/scheduler/scheduler_test.go b/internal/scheduler/scheduler_test.go
+--- a/internal/scheduler/scheduler_test.go
++++ b/internal/scheduler/scheduler_test.go
+@@ -266,6 +266,7 @@ func TestRunKeepaliveRefreshesTokens(t *testing.T) {
+ 
+ 	p := pool.New("")
+ 	a := &auth.Auth{UID: "u1", AccessToken: "old", RefreshToken: "rt", ExpiresAt: 1}
++	a.FilePath = filepath.Join(t.TempDir(), "workbuddy-test.json")
+ 	p.Add(a)
+ 
+ 	up := &upstream.Client{
+@@ -336,6 +337,7 @@ func TestRunKeepaliveSessionDeadResetBySuccess(t *testing.T) {
+ 
+ 	p := pool.New("")
+ 	a := &auth.Auth{UID: "u1", AccessToken: "old", RefreshToken: "rt", ExpiresAt: 1}
++	a.FilePath = filepath.Join(t.TempDir(), "workbuddy-test.json")
+ 	p.Add(a)
+ 
+ 	up := &upstream.Client{
+@@ -535,6 +537,7 @@ func TestCheckinAllRefreshBeforeExpiry(t *testing.T) {
+ 	// ExpiresAt 5 分钟后过期，落在 checkinRefreshSkew(10min) 窗口内 → 触发预刷新。
+ 	a := &auth.Auth{UID: "u1", AccessToken: "old", RefreshToken: "rt",
+ 		ExpiresAt: time.Now().Add(5 * time.Minute).Unix()}
++	a.FilePath = filepath.Join(t.TempDir(), "workbuddy-test.json")
+ 	p.Add(a)
+ 	up := &upstream.Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL}
+ 	s := New(Config{Pool: p, Upstream: up})
+@@ -685,20 +688,27 @@ func TestRunKeepaliveBackfillsRealm(t *testing.T) {
+ 			srv := f.server()
+ 			defer srv.Close()
+ 			up := &upstream.Client{
+-				HTTP:          srv.Client(),
++				HTTP:           srv.Client(),
++				GlobalEnabled: true,
++				ChatBaseGlobal: srv.URL,
+ 				ChatBaseCN:    srv.URL,
+ 				BillingBaseCN: srv.URL,
+ 			}
+ 			s := New(Config{Pool: p, Upstream: up})
+ 
+ 			s.RunKeepaliveNow()
+-			if f.refreshCalls.Load() != 1 {
++			wantCalls := int32(1)
++			if a.Domain == "www.workbuddy.ai" && c.wantRealm == "cn" {
++				wantCalls = 0 // 拒绝冲突地区，文件必须保持原样
++			}
++			if f.refreshCalls.Load() != wantCalls {
+ 				t.Fatalf("refresh calls=%d", f.refreshCalls.Load())
+ 			}
+ 			raw, err := os.ReadFile(fp)
+ 			if err != nil {
+ 				t.Fatalf("read back: %v", err)
+ 			}
++			if wantCalls == 0 && string(raw) != c.fixture { t.Fatal("region conflict changed credential file") }
+ 			b, err := auth.Parse(raw)
+ 			if err != nil {
+ 				t.Fatalf("reparse: %v", err)
+diff --git a/internal/server/handler.go b/internal/server/handler.go
+--- a/internal/server/handler.go
++++ b/internal/server/handler.go
+@@ -477,9 +477,14 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
+ 		}
+ 
+ 		// token 临近过期 → 先 refresh（失败冷却换号）
+-		if acct.NeedsRefresh(h.cfg.RefreshSkew) {
+-			if err := h.cfg.Upstream.RefreshToken(acct); err != nil {
++		if snap := acct.Snapshot(); snap.NeedsRefresh(h.cfg.RefreshSkew) {
++			if err := h.cfg.Pool.RefreshAccount(acct, snap, h.cfg.Upstream.RefreshToken); err != nil {
+ 				lastErr = err
++				if errors.Is(err, auth.ErrRefreshSave) {
++					st.status = http.StatusInternalServerError
++					writeOpenAIError(w, st.status, "credential_save_failed", auth.ErrRefreshSave.Error())
++					return
++				}
+ 				var ue *upstream.Error
+ 				if errors.As(err, &ue) && ue.Kind == upstream.ErrSessionDead {
+ 					// 12153 一次失败不杀号（临时触发会误杀）：与 scheduler keepalive/checkin
+@@ -491,11 +496,6 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
+ 				fail(acct.UID)
+ 				continue
+ 			}
+-			acct.BackfillRealm() // 老 auth 空 realm → 落盘前补标识（幂等：已有不动）
+-			if err := acct.SaveAtomic(); err != nil {
+-				// 刷新成功但落盘失败：下次启动会用旧 token，必须暴露
+-				log.Printf("ERR: [server] chat refresh uid=%s: save auth failed: %v", logfmt.UID8(acct.UID), err)
+-			}
+ 		}
+ 
+ 		// 客户端 IP 透传（仅 PassthroughIP 开启）：按请求取首段作为参数传入 ChatStream，
+diff --git a/internal/upstream/client.go b/internal/upstream/client.go
+--- a/internal/upstream/client.go
++++ b/internal/upstream/client.go
+@@ -647,7 +647,11 @@ func (c *Client) checkinMeterPaths(a *auth.Auth) []string {
+ 
+ // doJSON 发请求并解信封；HTTP 非 2xx 或业务 code != 0 时返回带 body 片段的 *Error。
+ func (c *Client) doJSON(req *http.Request) (json.RawMessage, error) {
+-	resp, err := c.HTTP.Do(req)
++	return doJSONWith(c.HTTP, req)
++}
++
++func doJSONWith(client *http.Client, req *http.Request) (json.RawMessage, error) {
++	resp, err := client.Do(req)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -689,6 +693,9 @@ func (c *Client) RefreshToken(a *auth.Auth) error {
+ 	// One snapshot binds the route, headers and stale-result check to the same authorization.
+ 	snapshot := a.Snapshot()
+ 	rtSnapshot := snapshot.RefreshToken
++	if !c.validRefreshRegion(snapshot, snapshot.Domain) {
++		return errRefreshRegion
++	}
+ 	atBefore := snapshot.AccessToken
+ 	if strings.TrimSpace(rtSnapshot) == "" {
+ 		return fmt.Errorf("no refreshToken")
+@@ -704,7 +711,7 @@ func (c *Client) RefreshToken(a *auth.Auth) error {
+ 	c.RefreshHeaders(req, snapshot)
+ 
+ 	// 网络 I/O（锁外，30s 上限）。
+-	data, err := c.doJSON(req)
++	data, err := doJSONWith(noRedirectHTTP(c.HTTP), req)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -717,6 +724,9 @@ func (c *Client) RefreshToken(a *auth.Auth) error {
+ 	if err := json.Unmarshal(data, &tok); err != nil || tok.AccessToken == "" {
+ 		return fmt.Errorf("refresh_failed: no accessToken in response — re-login required")
+ 	}
++	if tok.Domain != "" && !c.validRefreshRegion(snapshot, tok.Domain) {
++		return errRefreshRegion
++	}
+ 
+ 	// 第 2 段（锁内）：校验快照一致后写回。
+ 	a.Lock()

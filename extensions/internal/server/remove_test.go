@@ -11,6 +11,11 @@ import (
 )
 
 func TestLateChatErrorAfterReinstall(t *testing.T) {
+	t.Run("replacement", func(t *testing.T) { testLateChatError(t, true) })
+	t.Run("reauthorization", func(t *testing.T) { testLateChatError(t, false) })
+}
+
+func testLateChatError(t *testing.T, replace bool) {
 	dir := t.TempDir()
 	p := pool.New("")
 	defer p.Close()
@@ -22,11 +27,13 @@ func TestLateChatErrorAfterReinstall(t *testing.T) {
 	}
 	install("old")
 	up := newFakeUpstream(t, func(string) (int, string, bool) {
-		if err := p.Remove(dir, "one", "cn"); err != nil {
-			t.Fatal(err)
+		if replace {
+			if err := p.Remove(dir, "one", "cn"); err != nil {
+				t.Fatal(err)
+			}
 		}
 		install("new")
-		if !p.Acquire("one") {
+		if replace && !p.Acquire("one") {
 			t.Fatal("could not acquire replacement")
 		}
 		return 401, `{"code":12153,"msg":"Offline user session not found"}`, false
@@ -35,7 +42,7 @@ func TestLateChatErrorAfterReinstall(t *testing.T) {
 	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"glm-5.2","messages":[]}`))
 	h.ServeHTTP(httptest.NewRecorder(), req)
 	st, ok := p.Status("one")
-	if !ok || st.Disabled || st.InFlight != 1 {
+	if !ok || st.Disabled || (replace && st.InFlight != 1) || (!replace && st.InFlight != 0) {
 		t.Fatalf("old request changed replacement: disabled=%v inFlight=%d", st.Disabled, st.InFlight)
 	}
 }

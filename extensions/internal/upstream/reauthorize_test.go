@@ -59,7 +59,7 @@ func TestRefreshPreservesExplicitRealmInCredentialSnapshot(t *testing.T) {
 	}
 	c := New()
 	c.GlobalEnabled = true
-	c.ChatBaseGlobal, c.HTTP = ts.URL, ts.Client()
+	c.RefreshBaseGlobal, c.HTTP = ts.URL, ts.Client()
 	if err := c.RefreshToken(a); err != nil {
 		t.Fatal(err)
 	}

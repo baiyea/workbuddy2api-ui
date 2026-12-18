@@ -686,6 +686,29 @@ test('normal manual login keeps its existing retry behavior without a desktop ke
   assert.equal(fixture.get('admin-key').value,'manual-key');
 });
 
+test('CN balance is requested only on click and preserves explicit zero', async () => {
+  const calls=[];
+  const account={uid:'one',realm:'cn',credential_realm:'cn'};
+  const {ctx,get}=taskFixture(async (url,options)=>{
+    if(url==='/admin/session')return new Promise(()=>{});
+    calls.push(url);
+    if(url==='/admin/status')return {ok:true,json:async()=>({accounts:[{...account,credits_known:true,credits:0}],total:1})};
+    assert.equal(url,'/admin/accounts/balance');
+    assert.equal(options.method,'POST');
+    assert.deepEqual(JSON.parse(options.body),{uid:'one',realm:'cn'});
+    return {ok:true,json:async()=>({credits:0})};
+  });
+  ctx.account=account;
+  vm.runInContext('renderAccounts({accounts:[account],total:1})',ctx);
+  const credits=()=>get('accounts-body').children[0].children[2];
+  const button=credits().children.find(n=>n.tagName==='BUTTON');
+  assert.ok(button);
+  assert.deepEqual(calls,[]);
+  await button.handlers.click();
+  assert.deepEqual(calls,['/admin/accounts/balance','/admin/status']);
+  assert.match(get('notice').textContent,/0/);
+});
+
 test('account removal confirms identity, preserves failures and refreshes only after success', async () => {
   let accept=false, success=false, calls=0;
   const {ctx,get}=taskFixture(async (url,options)=>{

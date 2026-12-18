@@ -1,0 +1,281 @@
+diff --git a/internal/server/handler.go b/internal/server/handler.go
+--- a/internal/server/handler.go
++++ b/internal/server/handler.go
+@@ -10,7 +10,6 @@
+ 	"net/http"
+ 	"os"
+ 	"strings"
+-	"sync"
+ 	"time"
+ 
+ 	"workbuddy2api/internal/auth"
+@@ -67,6 +66,7 @@
+ 	cfg     Config
+ 	mux     *http.ServeMux
+ 	degrade degradeGate
++	catalog cnModelCache
+ }
+ 
+ // NewHandler 构建 handler。
+@@ -174,26 +174,11 @@
+ 	}
+ }
+ 
+-// dynamicModelsCache 动态模型缓存。
+-var dynamicModelsCache struct {
+-	sync.RWMutex
+-	uid      string
+-	key      [32]byte
+-	ids      []upstream.ModelInfo
+-	fetched  time.Time // 最近一次成功拉取时间
+-	lastFail time.Time // 最近一次拉取失败时间（负缓存）
+-}
+-
+-const (
+-	dynamicModelsTTL        = time.Hour
+-	modelsFetchFailCooldown = 5 * time.Minute
+-)
+-
+-// models 返回模型列表：优先动态（缓存 1h），失败回退静态表。
++// models shares each domestic grant’s first successful catalog with the console.
+ func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
+ 	writeJSON(w, http.StatusOK, map[string]any{
+ 		"object": "list",
+-		"data":   h.modelListWithRefresh(r.Context().Value(cnRefreshKey{}) == true),
++		"data":   h.modelList(),
+ 	})
+ }
+ 
+@@ -207,12 +192,8 @@
+ // CN 模型输出统一加 "cn:" 前缀（gateway 路由协议，与 resolveModel 对称）。
+ // 动态失败回退静态表；global.enabled=false（显式逃生门）时只列 CN（global 名单不出现）。
+ func (h *Handler) modelList() []map[string]any {
+-	return h.modelListWithRefresh(false)
+-}
+-
+-func (h *Handler) modelListWithRefresh(refresh bool) []map[string]any {
+ 	out := make([]map[string]any, 0, len(staticModels)+len(globalModels))
+-	infos := h.fetchDynamicModels(refresh)
++	infos := h.fetchDynamicModels()
+ 	if len(infos) == 0 {
+ 		infos = staticModels
+ 	}
+@@ -270,7 +251,7 @@
+ }
+ 
+ // fetchGlobalModels 返回 global 模型名单（探测 ∪ 静态 overlay，去重）。
+-// 与 fetchDynamicModels（CN 侧）同语义不同归位：缓存/失败回落封在 upstream.FetchGlobalModels
++// 缓存/失败回落封在 upstream.FetchGlobalModels
+ // （内部 1h + 5min 负缓存）。本方法只负责"何时探测"：
+ //   - 池中无 global 账号 → 直接静态名单（不发起上游调用）；
+ //   - 有 global 账号 → 单账号 Pick（global 域谓词），交 upstream 探测并合并。
+diff --git a/internal/server/handler_test.go b/internal/server/handler_test.go
+--- a/internal/server/handler_test.go
++++ b/internal/server/handler_test.go
+@@ -26,16 +26,6 @@
+ func TestMain(m *testing.M) {
+ 	chatLogEnabled = false
+ 	os.Exit(m.Run())
+-}
+-
+-// resetModelsCache 清空 package 级动态模型缓存（测试隔离：fetchDynamicModels 是全包共享
+-// 状态，不复位会导致 /v1/models 断言被先前测试的缓存污染——shuffle 下偶发失败）。
+-func resetModelsCache() {
+-	dynamicModelsCache.Lock()
+-	dynamicModelsCache.ids = nil
+-	dynamicModelsCache.fetched = time.Time{}
+-	dynamicModelsCache.lastFail = time.Time{}
+-	dynamicModelsCache.Unlock()
+ }
+ 
+ const sseOK = "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1753600000,\"model\":\"glm-5.2\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"你好\"}}]}\n\n" +
+@@ -992,7 +982,6 @@
+ }
+ 
+ func TestModelsEndpoint(t *testing.T) {
+-	resetModelsCache()
+ 	h := NewHandler(Config{Pool: testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at", ExpiresAt: 9999999999}), Upstream: upstream.New()})
+ 	req := httptest.NewRequest("GET", "/v1/models", nil)
+ 	rec := httptest.NewRecorder()
+@@ -1021,13 +1010,6 @@
+ }
+ 
+ func TestModelsDynamic(t *testing.T) {
+-	// 清缓存
+-	dynamicModelsCache.Lock()
+-	dynamicModelsCache.ids = nil
+-	dynamicModelsCache.fetched = time.Time{}
+-	dynamicModelsCache.lastFail = time.Time{}
+-	dynamicModelsCache.Unlock()
+-
+ 	// 假上游返回动态模型（含 agents + maxInputTokens/maxOutputTokens）
+ 	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
+ 		return 200, `{"code":0,"data":{"models":[{"id":"dyn-model-a","maxInputTokens":65536,"maxOutputTokens":8192},{"id":"dyn-model-b","maxInputTokens":131072,"maxOutputTokens":16384},{"id":"glm-9.9","maxInputTokens":262144,"maxOutputTokens":32768}],"agents":[{"name":"cli","models":["dyn-model-a","dyn-model-b","glm-9.9"]}]}}`, false
+@@ -1075,22 +1057,13 @@
+ 	}
+ 
+ 	// 第二次调用走缓存（把上游关掉也成功）
+-	dynamicModelsCache.RLock()
+-	cached := len(dynamicModelsCache.ids)
+-	dynamicModelsCache.RUnlock()
++	cached := len(h.catalog.byUID["u1"].ids)
+ 	if cached != 3 {
+ 		t.Errorf("cache not populated: %d", cached)
+ 	}
+ }
+ 
+ func TestModelsDynamicFallsBackToStatic(t *testing.T) {
+-	// 清缓存
+-	dynamicModelsCache.Lock()
+-	dynamicModelsCache.ids = nil
+-	dynamicModelsCache.fetched = time.Time{}
+-	dynamicModelsCache.lastFail = time.Time{}
+-	dynamicModelsCache.Unlock()
+-
+ 	// 假上游 500
+ 	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
+ 		return 500, `boom`, false
+@@ -1112,13 +1085,6 @@
+ }
+ 
+ func TestModelsFetchFailureDoesNotPenalizeChat(t *testing.T) {
+-	// 清缓存
+-	dynamicModelsCache.Lock()
+-	dynamicModelsCache.ids = nil
+-	dynamicModelsCache.fetched = time.Time{}
+-	dynamicModelsCache.lastFail = time.Time{}
+-	dynamicModelsCache.Unlock()
+-
+ 	p := testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at1", ExpiresAt: 9999999999})
+ 	p.SetBreaker(1, time.Hour, time.Hour) // 熔断阈值 1：目录失败不能熔断对话
+ 	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
+@@ -1137,13 +1103,6 @@
+ }
+ 
+ func TestModelsNegativeCacheOnFetchFailure(t *testing.T) {
+-	// 清缓存
+-	dynamicModelsCache.Lock()
+-	dynamicModelsCache.ids = nil
+-	dynamicModelsCache.fetched = time.Time{}
+-	dynamicModelsCache.lastFail = time.Time{}
+-	dynamicModelsCache.Unlock()
+-
+ 	var calls int
+ 	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
+ 		calls++
+@@ -1166,9 +1125,7 @@
+ 	}
+ 
+ 	// 冷却期结束（把失败时间戳拨回 10 分钟前）→ 应重新 fetch。
+-	dynamicModelsCache.Lock()
+-	dynamicModelsCache.lastFail = time.Now().Add(-10 * time.Minute)
+-	dynamicModelsCache.Unlock()
++	h.catalog.byUID["u1"].lastFail = time.Now().Add(-10 * time.Minute)
+ 	rec := httptest.NewRecorder()
+ 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/models", nil))
+ 	if rec.Code != 200 {
+@@ -1182,7 +1139,6 @@
+ // TestModelsDynamicZeroContextFallback 动态模型缺 maxInputTokens → context_length 兜底 131072，
+ // 其余真实值不得被覆盖（issue 提醒：不能全表统一 131072 抹平真实 ContextLength）。
+ func TestModelsDynamicZeroContextFallback(t *testing.T) {
+-	resetModelsCache()
+ 
+ 	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
+ 		return 200, `{"code":0,"data":{"models":[
+@@ -1232,7 +1188,6 @@
+ // TestModelsDynamicUnderscoresStaticAndPreservesBodies 动态成功时优先动态结果（连 headers
+ // 字段一并保留原样），失败才回退静态表——两条路径都产出 valid models 响应。
+ func TestModelsDynamicUnderscoresStaticAndPreservesBodies(t *testing.T) {
+-	resetModelsCache()
+ 
+ 	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
+ 		return 200, `{"code":0,"data":{"models":[
+diff --git a/internal/server/handler_effort_models_test.go b/internal/server/handler_effort_models_test.go
+--- a/internal/server/handler_effort_models_test.go
++++ b/internal/server/handler_effort_models_test.go
+@@ -12,7 +12,6 @@
+ // TestModelListEffortFieldsStaticCN CN 静态兜底分支：/v1/models 输出 reasoning_supported_efforts
+ // 与 reasoning_default_effort（deepseek-v4-pro 在 CN 面 ['low','high','xhigh']），且不破坏既有字段。
+ func TestModelListEffortFieldsStaticCN(t *testing.T) {
+-	resetModelsCache()
+ 	// 无 CN 健康号触发动态拉取 → 走静态表分支。
+ 	h := NewHandler(Config{Pool: testPoolWith(), Upstream: upstream.New(), GlobalEnabled: false})
+ 
+@@ -50,7 +49,6 @@
+ 			{"id":"dyn-none","maxInputTokens":65536,"maxOutputTokens":8192}
+ 		],"agents":[{"name":"cli","models":["dyn-effort","dyn-nodefault","dyn-none"]}]}}`, false
+ 	})
+-	resetModelsCache()
+ 	p := testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at1", ExpiresAt: 9999999999})
+ 	h := NewHandler(Config{Pool: p, Upstream: up, GlobalEnabled: false})
+ 
+@@ -85,7 +83,6 @@
+ func TestModelListEffortFieldsGlobal(t *testing.T) {
+ 	auth.SetGlobalEnabled(true)
+ 	t.Cleanup(func() { auth.SetGlobalEnabled(true) })
+-	resetModelsCache()
+ 
+ 	cf := newGlobalModelsHandlerFake(t, 500, `{"code":500,"msg":"boom"}`) // 探测失败→静态名单
+ 	p := testPoolWith(&auth.Auth{UID: "g1", AccessToken: "at_gl", Domain: "www.workbuddy.ai", ExpiresAt: 9999999999})
+@@ -121,7 +118,6 @@
+ func TestModelListEffortFieldsGlobalRemote(t *testing.T) {
+ 	auth.SetGlobalEnabled(true)
+ 	t.Cleanup(func() { auth.SetGlobalEnabled(true) })
+-	resetModelsCache()
+ 
+ 	cf := newGlobalModelsHandlerFake(t, 200, `{"code":0,"data":{"models":[
+ 		{"id":"gpt-5.4","reasoning":{"supportedEfforts":["low","medium","high","xhigh"],"defaultEffort":"high"}},
+@@ -157,7 +153,6 @@
+ // TestModelsEndpointFullJSONLockExistingKeys /v1/models 全量 JSON 键回归：
+ // 既有字段 id/object/created/owned_by/context_length 保持原样（新增字段不删不改）。
+ func TestModelsEndpointFullJSONLockExistingKeys(t *testing.T) {
+-	resetModelsCache()
+ 	h := NewHandler(Config{Pool: testPoolWith(), Upstream: upstream.New(), GlobalEnabled: false})
+ 	// modelList 直接产出（跳过 HTTP 序列化，验证数据结构本身）。
+ 	got := h.modelList()
+diff --git a/internal/server/handler_global_models_test.go b/internal/server/handler_global_models_test.go
+--- a/internal/server/handler_global_models_test.go
++++ b/internal/server/handler_global_models_test.go
+@@ -77,7 +77,6 @@
+ func TestModelListTwoFamilies(t *testing.T) {
+ 	auth.SetGlobalEnabled(true)
+ 	t.Cleanup(func() { auth.SetGlobalEnabled(true) })
+-	resetModelsCache()
+ 
+ 	cf := newGlobalModelsHandlerFake(t, 200, modelsProbeBody("gpt-5.4", "probe-only-x"))
+ 	p := testPoolWith(
+@@ -144,7 +143,6 @@
+ func TestModelListNoGlobalAccountZeroProbe(t *testing.T) {
+ 	auth.SetGlobalEnabled(true)
+ 	t.Cleanup(func() { auth.SetGlobalEnabled(true) })
+-	resetModelsCache()
+ 
+ 	cf := newGlobalModelsHandlerFake(t, 200, modelsProbeBody("gpt-5.4"))
+ 	p := testPoolWith(
+@@ -175,7 +173,6 @@
+ func TestModelListProbeFailureFallsBackStatic(t *testing.T) {
+ 	auth.SetGlobalEnabled(true)
+ 	t.Cleanup(func() { auth.SetGlobalEnabled(true) })
+-	resetModelsCache()
+ 
+ 	cf := newGlobalModelsHandlerFake(t, 500, `{"code":500,"msg":"boom"}`)
+ 	p := testPoolWith(
+@@ -199,7 +196,6 @@
+ func TestModelListProbeCacheWithinTTL(t *testing.T) {
+ 	auth.SetGlobalEnabled(true)
+ 	t.Cleanup(func() { auth.SetGlobalEnabled(true) })
+-	resetModelsCache()
+ 
+ 	cf := newGlobalModelsHandlerFake(t, 200, modelsProbeBody("gpt-5.4", "probe-only-x"))
+ 	p := testPoolWith(
+diff --git a/internal/server/handler_global_test.go b/internal/server/handler_global_test.go
+--- a/internal/server/handler_global_test.go
++++ b/internal/server/handler_global_test.go
+@@ -63,7 +63,6 @@
+ // 列出（带 global: 前缀）、false（逃生门）时不出现——CN 模型恒加 cn: 前缀。
+ func TestModelsGlobalListGating(t *testing.T) {
+ 	// 关闭动态（无健康 CN 账号）→ 回退静态表，便于精确计数。
+-	resetModelsCache()
+ 	p := testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at", ExpiresAt: 9999999999})
+ 	up := upstream.New()
+ 	h := NewHandler(Config{Pool: p, Upstream: up, GlobalEnabled: true})
