@@ -19,3 +19,13 @@
 0018-daily-execution.patch
 0019-daily-sign-confirmation.patch
 0020-relaykit-claude-tool-error.patch
+0021-cn-fallback-catalog.patch
+0022-cn-workbuddy-models.patch
+0023-gateway-auth.patch
+0024-account-refresh.patch
+0025-cn-session-recovery.patch
+0026-credential-isolation.patch
+0027-chat-grant.patch
+0028-cn-catalog-cache.patch
+0029-explicit-balance.patch
+0030-model-busy.patch

@@ -1,0 +1,154 @@
+diff --git a/internal/upstream/client.go b/internal/upstream/client.go
+--- a/internal/upstream/client.go
++++ b/internal/upstream/client.go
+@@ -35,6 +35,7 @@
+ 	ErrAccountFault                  // 账号级授权/配额故障（11140 request illegal / 14017 trial not activated）→ 冷却轮换，不无限重试
+ 	ErrClient                        // 其他 4xx / 业务错误
+ 	ErrGatewayAuth                   // 网关拒绝认证，不能据此断言登录会话已被撤销
++	ErrModelBusy                     // 14003 仅限当前模型，不轮转账号
+ )
+ 
+ func (k ErrKind) String() string {
+@@ -59,6 +60,8 @@
+ 		return "client"
+ 	case ErrGatewayAuth:
+ 		return "gateway_auth"
++	case ErrModelBusy:
++		return "model_busy"
+ 	default:
+ 		return "none"
+ 	}
+@@ -121,9 +124,10 @@
+ 
+ // Error 带分类的上游错误。
+ type Error struct {
+-	Kind   ErrKind
+-	Status int
+-	Msg    string
++	Kind       ErrKind
++	Status     int
++	Msg        string
++	RetryAfter time.Duration
+ }
+ 
+ func (e *Error) Error() string {
+@@ -332,6 +336,11 @@
+ 	if accountFaultRule.hit(body, lower) {
+ 		return ErrAccountFault
+ 	}
++	if strings.Contains(body, "14003") {
++		if code, _ := busyFields(body); code == 14003 {
++			return ErrModelBusy
++		}
++	}
+ 	if softRateRule.hit(body, lower) {
+ 		return ErrSoftRate
+ 	}
+@@ -844,6 +853,10 @@
+ 			resp.Body.Close()
+ 			cancel()
+ 			kind := Classify(resp.StatusCode, string(raw))
++			if kind == ErrModelBusy {
++				delay := modelBusyDelay(resp.Header.Get("Retry-After"), string(raw), time.Now())
++				return nil, resp.StatusCode, nil, &Error{Kind: kind, Status: resp.StatusCode, RetryAfter: delay}
++			}
+ 			if kind == ErrGatewayAuth {
+ 				log.Printf("WARN: [upstream] chat_stream: upstream %d %s", resp.StatusCode, kind)
+ 				return nil, resp.StatusCode, raw, nil
+diff --git a/internal/pool/entry.go b/internal/pool/entry.go
+--- a/internal/pool/entry.go
++++ b/internal/pool/entry.go
+@@ -41,7 +41,7 @@
+ 	Reason        string    `json:"reason,omitempty"`
+ 	SoftStreak    int       `json:"soft_streak,omitempty"` // 连续软冷却次数（指数退避指数，见 entry.softStreak）
+ 	// RateLimitedModels 当前仍在限额的模型列表（issue #36 限额台账）。
+-	// 仅「带解析时间 6004」触发的模型级独立冷却（modelCooldowns 未到期条目）时非空，
++	// 带解析时间的 6004 或模型繁忙 14003 触发的独立冷却未到期时非空，
+ 	// 每模型一行；运维据此看到"账号 A 的模型 X 还在限额中，预计 Z 时间恢复"。到期即消失（零回归）。
+ 	RateLimitedModels []RateLimitedModel `json:"rate_limited_models,omitempty"`
+ 	Disabled          bool               `json:"disabled"`
+@@ -292,8 +292,9 @@
+ 	Samples   int
+ }
+ 
+-// modelCooldown 单个 (账号, 模型) 的 6004 独立冷却记录（运行态，不持久化）。
++// modelCooldown 单个 (账号, 模型) 的模型级冷却记录（运行态，不持久化）。
+ type modelCooldown struct {
++	Busy bool // 14003，区别于有明确重置时间的 6004 配额限制。
+ 	// Until 该模型的冷却截止（= now+min(resetAt-now, soft_rate_max)，截断后）。
+ 	Until time.Time
+ 	// ResetAt 上游「将在 … 重置」的原始墙钟（未经 soft_rate_max 截断）。
+diff --git a/internal/pool/pick.go b/internal/pool/pick.go
+--- a/internal/pool/pick.go
++++ b/internal/pool/pick.go
+@@ -28,8 +28,7 @@
+ // minPickGap=0（测试用）时过滤恒通过，退化为纯加权随机。
+ // reqModel 非空时把健康口径换成 healthyForModel（6004 模型豁免生效；PickExcluding 传 ""）。
+ // realm 非空时候选过滤叠加 Realm()==realm 谓词（分池选号域；PickExcluding 传 ""）。
+-// 注意：模型豁免只进 normal 选号（候选 healthy 判定）；全冷却兜底不参与模型豁免——
+-// 兜底本来就是在"无任何 direct 可用"时的降级，切模型可用性已在 normal 阶段体现。
++// 全冷却兜底允许试探账号恢复，但同样跳过仍处于 14003 冷却的模型。
+ func (p *Pool) pick(tried map[string]bool, reqModel, realm string) *auth.Auth {
+ 	p.mu.Lock()
+ 	defer p.mu.Unlock()
+@@ -59,7 +58,7 @@
+ 	if len(cands) == 0 {
+ 		// 全冷却兜底：无 healthy 候选时，从冷却账号里选 until 最早到期的一个
+ 		// （熔断/冷却共用 expiry 口径，取较早截止者）。禁用的账号永不参与兜底。
+-		return p.pickEarliestExpiryLocked(tried, now, realm)
++		return p.pickEarliestExpiryLocked(tried, now, reqModel, realm)
+ 	}
+ 	// top5 短名单按三因子权重降序截断（而非 credits 单纯降序）：否则闲置补偿 + 成功率
+ 	// 根本进不了短名单决策，低 credits 但高成功率/久置的账号会永远排不进 top5。
+@@ -181,7 +180,7 @@
+ // 分级：disabled 永不参与；CoolHard（余额耗尽，等签到的号）同样排除——调了必 402，浪费轮换并产生噪音日志；
+ // CoolSoft 与熔断号允许参与（可能已恢复，失败成本仅一轮换）。
+ // 被 tried 排除、在途占满的账号同样跳过（维持请求级轮换 + 租约语义）。无任何可用返回 nil。
+-func (p *Pool) pickEarliestExpiryLocked(tried map[string]bool, now time.Time, realm string) *auth.Auth {
++func (p *Pool) pickEarliestExpiryLocked(tried map[string]bool, now time.Time, reqModel, realm string) *auth.Auth {
+ 	var best *entry
+ 	for uid, e := range p.byUID {
+ 		if tried != nil && tried[uid] {
+@@ -196,7 +195,7 @@
+ 		if e.coolKind == CoolHard && !e.until.IsZero() && now.Before(e.until) {
+ 			continue // 余额耗尽号（处于有效 hard 冷却期）不参与兜底：等签到恢复，调了必 402
+ 		}
+-		if p.inFlightFull(e) {
++		if p.inFlightFull(e) || e.modelCooldowns[reqModel].Busy {
+ 			continue
+ 		}
+ 		exp := e.expiry(now)
+diff --git a/internal/server/handler.go b/internal/server/handler.go
+--- a/internal/server/handler.go
++++ b/internal/server/handler.go
+@@ -440,6 +440,13 @@
+ 			acct = h.cfg.Pool.PickExcludingForRealm(tried, bareModel, realm)
+ 		}
+ 		if acct == nil {
++			if len(tried) == 0 {
++				if until := h.cfg.Pool.ModelBusyUntil(bareModel, realm); !until.IsZero() {
++					st.status = http.StatusTooManyRequests
++					writeModelBusy(w, until)
++					return
++				}
++			}
+ 			st.status = http.StatusServiceUnavailable
+ 			break
+ 		}
+@@ -491,6 +498,16 @@
+ 		if errors.Is(terr, auth.ErrRefreshSave) {
+ 			st.status = http.StatusInternalServerError
+ 			writeOpenAIError(w, st.status, "credential_save_failed", auth.ErrRefreshSave.Error())
++			return
++		}
++		var busy *upstream.Error
++		if errors.As(terr, &busy) && busy.Kind == upstream.ErrModelBusy {
++			until := time.Now().Add(busy.RetryAfter)
++			h.cfg.Pool.WithCurrentGrant(acct, sent, func() {
++				until = h.cfg.Pool.CooldownModelBusy(acct.UID, bareModel, busy.RetryAfter)
++			})
++			st.status = http.StatusTooManyRequests
++			writeModelBusy(w, until)
+ 			return
+ 		}
+ 		if terr != nil {

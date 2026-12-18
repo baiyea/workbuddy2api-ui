@@ -212,3 +212,21 @@ func TestRemoveAccountAdminOnly(t *testing.T) {
 		t.Fatal("origin check or failure forwarding")
 	}
 }
+
+func TestAccountBalanceAdminOnly(t *testing.T) {
+	const path = "/admin/accounts/balance"
+	const body = `{"uid":"one","realm":"cn"}`
+	h, _ := testConsole(t, func(w http.ResponseWriter, r *http.Request) {
+		if mockInfo(w, r) {
+			return
+		}
+		if r.Method != "POST" || r.URL.Path != "/internal/v1/accounts/balance" || r.Header.Get("X-Console-Owner") == "" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("b", 32) {
+			t.Error("invalid balance proxy")
+		}
+		w.WriteHeader(200)
+	})
+	cookie, csrf := login(t, h)
+	if adminRequest(h, "POST", path, body, nil, "").Code != 401 || adminRequest(h, "POST", path, body, cookie, "").Code != 403 || adminRequest(h, "POST", path, body, cookie, csrf).Code != 200 {
+		t.Fatal("balance query must use an authenticated management session and CSRF")
+	}
+}

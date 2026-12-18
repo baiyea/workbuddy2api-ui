@@ -7,13 +7,11 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
 	"workbuddy2api/internal/auth"
 	"workbuddy2api/internal/oauth"
-	"workbuddy2api/internal/upstream"
 )
 
 type loginFlow struct {
@@ -246,29 +244,19 @@ func (h *handler) finishLogin(f *loginFlow) {
 			f.status, f.message = "retry", "激活状态保存失败，请重新添加账号"
 			return
 		}
-	} else {
-		// Sign-in is ancillary: a failure does not discard a valid authorized account.
-		if err := h.cfg.Upstream.DailyCheckinContext(f.ctx, a); err != nil && !upstream.IsAlreadyCheckin(err) {
-			f.message = "账号已保存，签到暂未成功"
+		if remain, err := h.cfg.Upstream.UserResourceContext(f.ctx, a); err == nil {
+			h.mu.Lock()
+			if f.ctx.Err() == nil {
+				h.cfg.Pool.SetCredits(a.UID, remain)
+			}
+			h.mu.Unlock()
 		}
-	}
-	if f.ctx.Err() != nil {
-		return
-	}
-	if remain, err := h.cfg.Upstream.UserResourceContext(f.ctx, a); err == nil {
-		h.mu.Lock()
-		if f.ctx.Err() == nil {
-			h.cfg.Pool.SetCredits(a.UID, remain)
-		}
-		h.mu.Unlock()
 	}
 	if f.ctx.Err() != nil {
 		return
 	}
 	f.status = "complete"
-	if f.message == "" || !strings.HasPrefix(f.message, "账号已保存，签到") {
-		f.message = "账号已添加，可前往对话测试；实际可用性以模型返回为准"
-	}
+	f.message = "账号已添加，可前往对话测试；实际可用性以模型返回为准"
 	f.cancel()
 }
 func (h *handler) completeRegion(w http.ResponseWriter, r *http.Request) {

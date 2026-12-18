@@ -114,6 +114,7 @@ func NewServer(cfg Config) (http.Handler, error) {
 		{"POST /admin/chat", "POST", "/internal/v1/chat"},
 		{"POST /admin/messages", "POST", "/internal/v1/messages"},
 		{"POST /admin/accounts/remove", "POST", "/internal/v1/accounts/remove"},
+		{"POST /admin/accounts/balance", "POST", "/internal/v1/accounts/balance"},
 		{"POST /admin/oauth", "POST", "/internal/v1/oauth"},
 		{"POST /admin/oauth/{id}/poll", "GET", "/internal/v1/oauth/{id}"},
 		{"POST /admin/oauth/{id}/region", "POST", "/internal/v1/oauth/{id}/region"},

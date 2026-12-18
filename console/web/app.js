@@ -85,12 +85,36 @@ function renderAccounts(data) {
   const action = document.createElement('td');
   action.className = 'account-action';
   action.append(remove);
-  tr.append(identity,status,cell(a.credits_known ? String(a.credits) : a.credits>0 ? `${a.credits}（历史）` : '待确认'),cell(`${a.success_count||0} / ${a.err_total||0}`),cell(String(a.in_flight)),cell(limits||a.disabled_reason||a.reason||'—', a.cool_remaining_sec ? `约 ${Math.ceil(a.cool_remaining_sec/60)} 分钟后恢复` : ''),action);
+  const credits = cell(a.credits_known ? String(a.credits) : a.credits>0 ? `${a.credits}（历史）` : '待确认');
+  if (a.credential_realm === 'cn') {
+   const query = document.createElement('button');
+   query.type = 'button'; query.className = 'query-balance'; query.textContent = '查余额';
+   query.setAttribute('aria-label', `查询 ${a.nickname || a.uid} 的余额`);
+   query.addEventListener('click', () => queryBalance(a, query));
+   credits.append(query);
+  }
+  tr.append(identity,status,credits,cell(`${a.success_count||0} / ${a.err_total||0}`),cell(String(a.in_flight)),cell(limits||a.disabled_reason||a.reason||'—', a.cool_remaining_sec ? `约 ${Math.ceil(a.cool_remaining_sec/60)} 分钟后恢复` : ''),action);
   $('accounts-body').append(tr);
  }
  updateModelHint();
 }
 let statusRead = 0;
+async function queryBalance(account, button) {
+ const generation = sessionGeneration;
+ button.disabled = true;
+ button.textContent = '查询中…';
+ try {
+  const result = await jsonAPI('accounts/balance', {uid:account.uid,realm:account.credential_realm});
+  if (!Number.isSafeInteger(result.credits) || result.credits < 0) throw new Error('未能确认余额');
+  notice(`${account.nickname || account.uid} 的积分余额为 ${result.credits}`);
+  await refreshStatus();
+ } catch (error) {
+  if (generation === sessionGeneration) notice(error.message);
+ } finally {
+  button.disabled = false;
+  button.textContent = '查余额';
+ }
+}
 async function refreshStatus() {
  const read = ++statusRead;
  try {

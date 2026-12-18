@@ -67,6 +67,7 @@ func New(ctx context.Context, cfg Config) http.Handler {
 	h.mux.HandleFunc("POST /internal/v1/chat", h.forward("/v1/chat/completions"))
 	h.mux.HandleFunc("POST /internal/v1/messages", h.withOwner(h.messages))
 	h.mux.HandleFunc("POST /internal/v1/accounts/remove", h.withOwner(h.removeAccount))
+	h.mux.HandleFunc("POST /internal/v1/accounts/balance", h.withOwner(h.queryCNBalance))
 	h.mux.HandleFunc("POST /internal/v1/oauth", h.withOwner(h.startLogin))
 	h.mux.HandleFunc("GET /internal/v1/oauth/{id}", h.withOwner(h.pollLogin))
 	h.mux.HandleFunc("POST /internal/v1/oauth/{id}/region", h.withOwner(h.completeRegion))

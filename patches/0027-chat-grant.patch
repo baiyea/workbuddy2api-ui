@@ -1,0 +1,43 @@
+diff --git a/internal/server/handler.go b/internal/server/handler.go
+--- a/internal/server/handler.go
++++ b/internal/server/handler.go
+@@ -492,5 +492,5 @@
+ 					lastErr = errReauthorize
+ 				} else if !errors.As(err, &ue) || (ue.Kind != upstream.ErrSessionDead && ue.Kind != upstream.ErrGatewayAuth) {
+-					h.cfg.Pool.WithCurrent(acct, func() { h.cfg.Pool.NoteError(acct.UID) })
++					h.cfg.Pool.WithCurrentGrant(acct, snap, func() { h.cfg.Pool.NoteError(acct.UID) })
+ 				}
+ 				fail(acct.UID)
+@@ -507,5 +507,5 @@
+ 		// 传 r.Context()：客户端断连/请求取消立即中断在途上游调用并释放租约，
+ 		// 不再让"幽灵请求"占满账号在途名额直到 IdleTimeout。
+-		rc, status, respBody, terr := h.chatWithRecovery(r.Context(), acct, body, clientIP, chatMeta, !preRefresh)
++		sent, rc, status, respBody, terr := h.chatWithRecovery(r.Context(), acct, body, clientIP, chatMeta, !preRefresh)
+ 		if errors.Is(terr, auth.ErrRefreshSave) {
+ 			st.status = http.StatusInternalServerError
+@@ -549,9 +549,9 @@
+ 			}
+ 			lastErr = &upstream.Error{Kind: kind, Status: status, Msg: string(respBody)}
+-			h.cfg.Pool.WithCurrent(acct, func() { h.applyErrorPolicy(acct.UID, kind, string(respBody), bareModel) })
++			h.cfg.Pool.WithCurrentGrant(acct, sent, func() { h.applyErrorPolicy(acct.UID, kind, string(respBody), bareModel) })
+ 			fail(acct.UID)
+ 			continue
+ 		}
+-		h.cfg.Pool.WithCurrent(acct, func() { h.cfg.Pool.NoteSuccess(acct.UID) })
++		h.cfg.Pool.WithCurrentGrant(acct, sent, func() { h.cfg.Pool.NoteSuccess(acct.UID) })
+ 		// 粘性跟随最终成功号：本轮成功的账号成为该会话的粘性绑定（覆盖旧绑定）。
+ 		// 若 sticky 号失败、轮换到别的号成功，这里把会话重绑到新号，多轮对话下一跳不再随机抽。
+@@ -575,5 +575,5 @@
+ 			// 供下次选号把免费/便宜的号排在前面。
+ 			if credit, ok := stats.Credit(); ok {
+-				h.cfg.Pool.WithCurrent(acct, func() { h.cfg.Pool.NoteModelCost(acct.UID, bareModel, credit, stats.TotalTokens()) })
++				h.cfg.Pool.WithCurrentGrant(acct, sent, func() { h.cfg.Pool.NoteModelCost(acct.UID, bareModel, credit, stats.TotalTokens()) })
+ 			} else if _, hasUsage := stats.Tokens(); hasUsage {
+ 				// R9(c) 防护观测：usage 存在但 credit 缺失（如 global SSE 末帧未带 credit）。
+@@ -597,5 +597,5 @@
+ 		// 成本账本（非流式）：从聚合响应的 usage 取 credit 与 token 总数。
+ 		if credit, total, ok := usageCreditTotal(resp); ok {
+-			h.cfg.Pool.WithCurrent(acct, func() { h.cfg.Pool.NoteModelCost(acct.UID, bareModel, credit, total) })
++			h.cfg.Pool.WithCurrentGrant(acct, sent, func() { h.cfg.Pool.NoteModelCost(acct.UID, bareModel, credit, total) })
+ 		}
+ 		return

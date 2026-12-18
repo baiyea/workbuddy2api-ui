@@ -3,6 +3,7 @@ package oauth
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,7 +34,7 @@ func RealmConfig(realm string) (string, string) {
 	if realm == "global" {
 		return "https://www.workbuddy.ai", "https://www.workbuddy.ai"
 	}
-	return "https://copilot.tencent.com", "https://www.codebuddy.cn"
+	return "https://www.codebuddy.cn", "https://www.codebuddy.cn"
 }
 
 func New(realm string) (*Client, error) {
@@ -83,6 +84,10 @@ type apiError struct {
 func (e *apiError) Error() string { return fmt.Sprintf("上游拒绝请求（code=%d）", e.code) }
 
 func (c *Client) request(ctx context.Context, method, path, token string, body any) (envelope, error) {
+	return c.requestWithDomain(ctx, method, path, token, "", body)
+}
+
+func (c *Client) requestWithDomain(ctx context.Context, method, path, token, domain string, body any) (envelope, error) {
 	var out envelope
 	var data []byte
 	if body != nil {
@@ -97,6 +102,12 @@ func (c *Client) request(ctx context.Context, method, path, token string, body a
 		return out, errors.New("授权请求地址无效")
 	}
 	Headers(c.Origin)(req)
+	if c.Realm == "cn" {
+		req.Header.Set("Accept", "application/json")
+		if domain != "" {
+			req.Header.Set("X-Domain", domain)
+		}
+	}
 	if uid := req.URL.Query().Get("userId"); uid != "" {
 		req.Header.Set("X-User-Id", uid)
 	}
@@ -128,19 +139,27 @@ func (c *Client) request(ctx context.Context, method, path, token string, body a
 	return out, nil
 }
 
+func (c *Client) loginOK(code int) bool {
+	return code == 0 || c.Realm == "cn" && code == 200
+}
+
 func (c *Client) Start(ctx context.Context) (state, authURL string, err error) {
-	e, err := c.request(ctx, "POST", "/v2/plugin/auth/state?platform=CLI", "", map[string]any{})
+	platform := "CLI"
+	if c.Realm == "cn" {
+		platform = "workbuddy"
+	}
+	e, err := c.request(ctx, "POST", "/v2/plugin/auth/state?platform="+platform, "", map[string]any{})
 	if err != nil {
 		return "", "", err
 	}
-	if e.Code != 0 {
+	if !c.loginOK(e.Code) {
 		return "", "", &apiError{e.Code, e.Msg}
 	}
 	var st struct {
 		State string `json:"state"`
 		URL   string `json:"authUrl"`
 	}
-	if json.Unmarshal(e.Data, &st) != nil || st.State == "" || len(st.State) > 4096 || st.URL == "" {
+	if json.Unmarshal(e.Data, &st) != nil || st.State == "" || len(st.State) > 4096 || !ValidAuthorizationURL(st.URL) {
 		return "", "", errors.New("上游未返回授权链接")
 	}
 	return st.State, st.URL, nil
@@ -152,7 +171,7 @@ func (c *Client) Poll(ctx context.Context, state string) (*auth.Auth, error) {
 	if err != nil {
 		return nil, err
 	}
-	if e.Code != 0 {
+	if !c.loginOK(e.Code) {
 		msg := strings.ToLower(strings.TrimSpace(e.Msg))
 		// The token endpoint returns 11217 while the browser is still logging in
 		// (observed msg: "11217:login ing..."). Classify by code, not that wording.
@@ -166,27 +185,65 @@ func (c *Client) Poll(ctx context.Context, state string) (*auth.Auth, error) {
 		RefreshToken string `json:"refreshToken"`
 		ExpiresIn    int64  `json:"expiresIn"`
 		Domain       string `json:"domain"`
+		AccessSnake  string `json:"access_token"`
+		RefreshSnake string `json:"refresh_token"`
+		ExpiresSnake int64  `json:"expires_in"`
 	}
-	if json.Unmarshal(e.Data, &tok) != nil || tok.AccessToken == "" || tok.RefreshToken == "" || tok.ExpiresIn <= 0 || tok.ExpiresIn > 366*86400 {
+	if json.Unmarshal(e.Data, &tok) != nil {
 		return nil, errors.New("上游未返回完整登录凭据")
 	}
-	e, err = c.request(ctx, "GET", "/v2/plugin/login/account"+query, tok.AccessToken, nil)
+	if c.Realm == "cn" {
+		tok.AccessToken = cmp.Or(tok.AccessToken, tok.AccessSnake)
+		tok.RefreshToken = cmp.Or(tok.RefreshToken, tok.RefreshSnake)
+		tok.ExpiresIn = cmp.Or(tok.ExpiresIn, tok.ExpiresSnake)
+	}
+	if tok.AccessToken == "" || tok.RefreshToken == "" || tok.ExpiresIn <= 0 || tok.ExpiresIn > 366*86400 {
+		return nil, errors.New("上游未返回完整登录凭据")
+	}
+	acct, err := c.profile(ctx, query, tok.AccessToken, tok.Domain)
 	if err != nil {
 		return nil, err
 	}
-	if e.Code != 0 {
-		return nil, &apiError{e.Code, e.Msg}
-	}
-	var acct struct {
-		UID          string `json:"uid"`
-		EnterpriseID string `json:"enterpriseId"`
-		Nickname     string `json:"nickname"`
-	}
-	if json.Unmarshal(e.Data, &acct) != nil || !ValidUID(acct.UID) {
-		return nil, errors.New("上游未返回有效账号 ID")
-	}
 	raw, _ := json.Marshal(map[string]any{"auth": map[string]any{"accessToken": tok.AccessToken, "refreshToken": tok.RefreshToken, "expiresAt": time.Now().Unix() + tok.ExpiresIn, "domain": tok.Domain, "realm": c.Realm}, "account": acct})
 	return auth.Parse(raw)
+}
+
+type accountProfile struct {
+	UID          string `json:"uid"`
+	UserID       string `json:"userId,omitempty"`
+	EnterpriseID string `json:"enterpriseId"`
+	Nickname     string `json:"nickname"`
+}
+
+func (c *Client) profile(ctx context.Context, query, token, domain string) (accountProfile, error) {
+	paths := []string{"/v2/plugin/login/account" + query}
+	if c.Realm == "cn" {
+		paths = []string{"/v2/plugin/account", "/v2/plugin/login/account"}
+	}
+	var lastErr error
+	for _, path := range paths {
+		e, err := c.requestWithDomain(ctx, "GET", path, token, domain, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if !c.loginOK(e.Code) {
+			lastErr = &apiError{e.Code, e.Msg}
+			continue
+		}
+		var acct accountProfile
+		lastErr = errors.New("上游未返回有效账号 ID")
+		if json.Unmarshal(e.Data, &acct) != nil {
+			continue
+		}
+		if c.Realm == "cn" && acct.UID == "" {
+			acct.UID = acct.UserID
+		}
+		if ValidUID(acct.UID) {
+			return acct, nil
+		}
+	}
+	return accountProfile{}, lastErr
 }
 
 type Country struct {

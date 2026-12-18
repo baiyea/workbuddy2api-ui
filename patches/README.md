@@ -229,3 +229,49 @@ identity and concurrency guarantees and the removal regressions pass without it.
 ### 0020-relaykit-claude-tool-error.patch
 
 Chat Completions 的工具消息没有独立的失败字段。Claude 工具结果标记失败时，在对应工具消息的正文前加上 `Tool execution failed.`，保留调用 ID、错误详情及原有媒体转换。用 Anthropic 包的 `TestResumeAfterToolError` 验证混合成功与失败的工具历史。上游提供等价的失败标记并通过这些测试后可移除此补丁。
+
+### 0021-cn-fallback-catalog.patch
+
+国内动态目录为空时，使用 `extensions/internal/server/cn_catalog.go` 中的 WorkBuddy 国内版 CLI 模型列表。静态和动态条目共用现有的 OpenAI 格式转换，保留动态目录优先级和国际版逻辑。用 server 包的 `TestCNFallbackCatalog`、`TestModelsDynamic` 和模型档位测试验证。上游提供等价的国内兜底目录且上述测试通过后，可移除补丁及静态表。
+
+### 0022-cn-workbuddy-models.patch
+
+国内授权由共享 OAuth 客户端在 `www.codebuddy.cn` 发起，使用 `platform=workbuddy`。账号资料优先读取 `/v2/plugin/account`，失败或缺少有效账号 ID 时尝试 `/v2/plugin/login/account`。国内令牌续期使用 `X-Auth-Refresh-Source: workbuddy`，国际版保留 `plugin`。
+
+国内目录优先使用本次运行中最近成功授权且可用的国内账号，其次复用仍可用的缓存账号。没有首选账号时按 UID 选取可用账号，不改变对话轮换顺序。目录请求在国内聊天网关优先读取 `/v3/config`，失败或没有可用模型时读取 `/v2/enterprises/personal/models`。两个请求都携带同一份账号快照的身份和租户信息。沿用 CLI 顺序和对话模型过滤，缺少 CLI 列表时按 models 顺序筛选。上游明确禁用多模态时不声明图片输入能力。
+
+目录失败不计入对话熔断，无可用结果时使用 0021 静态表。缓存策略以 0028 为准。用 `TestWorkBuddyLoginByRealm`、`TestRefreshSourceByCredentialRealm`、`TestCNModels` 系列、`TestCNConfigRespectsDisabledMultimodal`、`TestConsoleAndPublicShareOneCNCatalogPerGrant` 和 `scripts/check.sh` 验证。基础快照提供等价的登录、目录及缓存行为且通过上述测试后，可移除本补丁和对应扩展。
+
+### 0023-gateway-auth.patch
+
+对话上游的 401/403 HTML 网关拒绝页不能证明会话已撤销。保留换号，避免在聊天日志中输出该页面。轮换结束时若最后一次错误属于此类，Chat Completions 返回 502 和 `upstream_auth_rejected`，与本地认证失败和账号池不可用区分。业务错误 12153 沿用原有策略。用 `TestChatGatewayAuth`、`TestChatSessionDeadDisables` 和 `TestChatAllUnavailableReturns503` 验证。基础快照具备等价行为并通过这些测试后可移除。
+
+### 0024-account-refresh.patch
+
+聊天与任务共用账号池的续期操作。同一授权的并发调用合并，网络请求不持锁。写回时核对池成员和授权快照，先原子保存再更新内存，移除或重新授权后丢弃旧结果。续期拒绝地区冲突、未知域、重定向和跨区返回值。用 `TestRefreshRoute`、`TestRefreshAccount` 和关键包竞态测试验证。基础快照提供等价保护时可移除本补丁和相应扩展。
+
+### 0025-cn-session-recovery.patch
+
+国内聊天在输出前收到网关 401 时，用同一授权读取账号资料。仅当资料端点也返回 401 且 Bearer challenge 明确给出 `invalid_token`，并且此次未在聊天前续期时，尝试一次共用续期。令牌变化且成功保存后重试对话一次。续期被拒绝时给出重新授权提示，业务信封的 12153 按会话失效处理。用 `TestChatRefreshConfirmedRejection` 和 `TestChatGatewayAuth` 验证，基础快照提供等价行为后可移除。
+
+### 0026-credential-isolation.patch
+
+国内对话前的续期如果收到 HTTP 401、403 或会话失效业务码，也明确提示重新授权。由 `TestChatRefreshConfirmedRejection` 覆盖。
+
+网关 HTML 优先于业务关键词判定。聊天及目录请求拒绝禁用或区域冲突的国际凭据。国内动态推理档位只对产生它的授权生效。连续会话失败按真实续期次数在账号池内计数，签到的过期标记不影响同一令牌的并发轮换。用 `TestCNGrantIsolation`、`TestChatGatewayAuth`、`TestRefreshAccount` 验证，基础快照具备等价保护后可移除。
+
+### 0027-chat-grant.patch
+
+聊天更新账号状态前核对实际发送的授权快照，续期重试时使用重试凭据。避免登录替换凭据后，旧请求迟到的 12153 禁用新授权。用 `TestLateChatErrorAfterReinstall` 和 `TestChatRefreshConfirmedRejection` 验证。基础快照具备等价保护时可移除。
+
+### 0028-cn-catalog-cache.patch
+
+国内目录首次读取成功后按账号、签发域和租户缓存。状态目录下的 `cn-models/` 仅保存范围摘要和模型元数据。续期、重新授权与服务重启复用目录，移除账号时清理缓存。失败仅对当前令牌退避 5 分钟。管理端刷新与公共接口共享结果，对话占满并发时仍可读缓存。全部可用账号暂时冷却时只读取本地缓存，不用冷却中的账号发起上游请求。用 `TestCNModels` 系列和 `TestConsoleAndPublicShareOneCNCatalogPerGrant` 验证。基础快照具备等价缓存及隔离后可移除。
+
+### 0029-explicit-balance.patch
+
+为账号行的独立查询复用套餐聚合逻辑，禁止国内余额请求跟随重定向，仅在各套餐明确返回余额时更新积分。保留真实零值，缺失、失败或授权变化时保留历史值。用 `TestCNBalanceExplicitAndGrantBound`、`TestFinishLoginPreservesModelLimits` 及控制台测试验证。基础快照提供等价的显式余额读取能力后可移除。
+
+### 0030-model-busy.patch
+
+参考 `dsh-connect-workbuddy`，聊天错误中的业务码 14003 表示模型繁忙。单独记录当前账号与模型的冷却时间，不累计账号软退避或熔断次数，不在当前请求内换号。粘性路由、普通选号和冷却兜底均避开该组合。用 `TestModelBusy` 和 `TestChatModelBusy` 系列验证分类、等待时间和账号隔离。基础快照提供等价的模型级限流和重试语义后可移除。

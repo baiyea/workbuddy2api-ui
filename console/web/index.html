@@ -35,7 +35,7 @@
     <div id="flow" class="flow" hidden><span id="flow-label" class="badge"></span><p id="flow-message" role="status"></p><a id="auth-link" target="_blank" rel="noopener noreferrer">重新打开授权页面 ↗</a><form id="region-form" class="inline-form" hidden><label for="region">注册地区</label><select id="region"></select><button class="primary" type="submit">确认地区并继续</button></form><button id="flow-retry" class="secondary" hidden>重新检查</button></div>
    </article>
    <div class="section-title"><h2>已连接账号</h2><span class="muted small">每 15 秒刷新本地状态</span></div>
-   <div class="panel table-wrap"><table><thead><tr><th>账号 / 版本</th><th>状态</th><th>积分快照</th><th>成功 / 错误</th><th>在途</th><th>限制与说明</th><th class="account-action" scope="col">操作</th></tr></thead><tbody id="accounts-body"></tbody></table><p id="accounts-empty" class="empty">还没有账号。点击上方「浏览器授权」开始。</p></div><p class="muted small">积分为最近观测值；未查询时显示「待确认」。同账号重新授权会更新凭据，保留现有限流记录。</p>
+   <div class="panel table-wrap"><table><thead><tr><th>账号 / 版本</th><th>状态</th><th>积分快照</th><th>成功 / 错误</th><th>在途</th><th>限制与说明</th><th class="account-action" scope="col">操作</th></tr></thead><tbody id="accounts-body"></tbody></table><p id="accounts-empty" class="empty">还没有账号。点击上方「浏览器授权」开始。</p></div><p class="muted small">国内账号登录时不会签到或查询余额。点击「查余额」更新积分快照，签到请前往「自动任务」。重新授权保留现有限流记录。</p>
   </section>
   <section class="page" data-page="tasks" hidden><div class="page-heading"><div><p class="eyebrow">AUTOMATION</p><h1>自动任务</h1><p class="muted">由 WorkBuddy-Daily 统一执行任务。启用后按北京时间自动运行，也可手动运行整轮。</p></div><button id="task-refresh" class="secondary">↻ 刷新任务</button></div>
    <p id="task-live" class="muted small" role="status">正在读取任务状态…</p>

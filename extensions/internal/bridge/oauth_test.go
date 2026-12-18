@@ -179,7 +179,9 @@ func TestOAuthOwnerCancellationPreventsInFlightInstallation(t *testing.T) {
 }
 
 func TestFinishLoginPreservesModelLimits(t *testing.T) {
+	var calls atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
 		fmt.Fprint(w, `{"code":0,"data":{"Response":{"Data":{"Accounts":[{"CapacityRemain":100}]}}}}`)
 	}))
 	defer ts.Close()
@@ -187,16 +189,18 @@ func TestFinishLoginPreservesModelLimits(t *testing.T) {
 	defer p.Close()
 	a := &auth.Auth{UID: "one", AccessToken: "token"}
 	p.Add(a)
+	p.SetCredits(a.UID, 42)
 	p.CooldownSoftForModel(a.UID, 600*time.Second, time.Now().Add(time.Hour), "glm-5.3", "6004")
 	up := upstream.New()
 	up.HTTP, up.BillingBaseCN = ts.Client(), ts.URL
 	h := newTestBridge(Config{Pool: p, Upstream: up})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	h.finishLogin(&loginFlow{ctx: ctx, cancel: cancel, account: a, client: &oauth.Client{Realm: "cn"}})
+	f := &loginFlow{ctx: ctx, cancel: cancel, account: a, client: &oauth.Client{Realm: "cn"}}
+	h.finishLogin(f)
 	st, _ := p.Status(a.UID)
-	if st.Credits != 100 || len(st.RateLimitedModels) != 1 {
-		t.Fatalf("balance update removed limits: %+v", st)
+	if f.status != "complete" || calls.Load() != 0 || st.Credits != 42 || len(st.RateLimitedModels) != 1 {
+		t.Fatalf("domestic login did extra work: status=%s requests=%d credits=%d", f.status, calls.Load(), st.Credits)
 	}
 }
 
